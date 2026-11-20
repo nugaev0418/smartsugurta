@@ -800,8 +800,15 @@ class UzbekInvestOsago
      */
     private function fillMissingRegion(array $owner, string $govNumber): array
     {
+        // Sayt topilmagan hudud/tumanni bo'sh emas, "0" qilib qaytaradi — uni ham "yo'q" deb olamiz.
         $region   = trim((string)($owner['region'] ?? ''));
         $district = trim((string)($owner['district'] ?? ''));
+        if ((int)$region <= 0) {
+            $region = '';
+        }
+        if ((int)$district <= 0) {
+            $district = '';
+        }
         if ($region !== '' && $district !== '') {
             return $owner;
         }
