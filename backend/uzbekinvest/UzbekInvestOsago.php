@@ -673,6 +673,8 @@ class UzbekInvestOsago
         $isOrg = (int)($vehicle['owner_type'] ?? 0) === 1;
         $inn   = $vehicle['inn'] ?? $vehicle['tin'] ?? '';
 
+        $ownerOrOrg = $this->fillMissingRegion($ownerOrOrg ?? [], (string)$in['gov_number']);
+
         $applicantFields = $isOrg
             ? $this->buildApplicantFieldsOrg($ownerOrOrg, $inn, $in['phone'])
             : $this->buildApplicantFieldsPerson($ownerOrOrg, $in['owner_passport'], $in['owner_birthdate'], $in['phone']);
@@ -756,6 +758,74 @@ class UzbekInvestOsago
             'P252_BY_PASPORT'            => '',
             'P252_BY_BIRTHDATE'          => '',
         ], $drFields);
+    }
+
+    /**
+     * Davlat raqami prefiksi (dastlabki 2 raqam) → NAPP hudud ID'si.
+     * Gross'dagi GrossOsago::region() bilan bir xil qoida.
+     */
+    private const PLATE_REGION_MAP = [
+        // [prefiks dan boshlab, region_id]
+        [95, 23], // Qoraqalpog'iston
+        [90, 22], // Xorazm
+        [85, 21], // Navoiy
+        [80, 20], // Buxoro
+        [75, 19], // Surxondaryo
+        [70, 18], // Qashqadaryo
+        [60, 17], // Andijon
+        [50, 16], // Namangan
+        [40, 15], // Farg'ona
+        [30, 14], // Samarqand
+        [25, 13], // Jizzax
+        [20, 12], // Sirdaryo
+        [10, 11], // Toshkent viloyati
+        [0,  10], // Toshkent shahri (01)
+    ];
+
+    /**
+     * Hudud ID'si bo'yicha "ixtiyoriy" (zaxira) tuman ID'si. Sayt formasidagi
+     * P252_APPLICANT_REGION (10–23) va P252_APPLICANT_DISTRICT ro'yxatlaridan tekshirilgan
+     * (2026-11-20): tuman ID'lari region_id*100 + NN, har bir hududda XX01 mavjud.
+     * Toshkent shahri uchun 1011 (Bektemir) — Gross default'i bilan bir xil.
+     */
+    private const REGION_DEFAULT_DISTRICT = [
+        10 => '1011',
+    ];
+
+    /**
+     * Egasi (jismoniy yoki yuridik) ma'lumotida region/district bo'lmasa (NAPP ba'zan
+     * qaytarmaydi), submit "applicant.person.regionId/districtId field is required"
+     * (422) bilan yiqiladi. Bunday holda hududni davlat raqamidan aniqlab, shu
+     * hududning bitta tumanini qo'yamiz.
+     */
+    private function fillMissingRegion(array $owner, string $govNumber): array
+    {
+        $region   = trim((string)($owner['region'] ?? ''));
+        $district = trim((string)($owner['district'] ?? ''));
+        if ($region !== '' && $district !== '') {
+            return $owner;
+        }
+
+        if ($region === '') {
+            $prefix = (int)substr(preg_replace('/\D/', '', $govNumber), 0, 2);
+            $region = '10';
+            foreach (self::PLATE_REGION_MAP as [$from, $regionId]) {
+                if ($prefix >= $from) {
+                    $region = (string)$regionId;
+                    break;
+                }
+            }
+            $district = ''; // eski tuman boshqa hududga tegishli bo'lishi mumkin
+        }
+        if ($district === '') {
+            $district = self::REGION_DEFAULT_DISTRICT[(int)$region] ?? ($region . '01');
+        }
+
+        $this->warnings[] = "Egasining hududi/tumani topilmadi — davlat raqami ({$govNumber}) bo'yicha region={$region}, district={$district} qo'yildi";
+        $owner['region']   = $region;
+        $owner['district'] = $district;
+
+        return $owner;
     }
 
     private function buildDriverFields(array $driverList): array
