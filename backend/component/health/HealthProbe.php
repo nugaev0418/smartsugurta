@@ -21,7 +21,7 @@ use Yii;
  *   'health' => [
  *       'probe' => [
  *           'techSeria' => 'AAG', 'techNumber' => '1234567', 'plate' => '01A123BC',
- *           'passportSeria' => 'AA', 'passportNumber' => '1234567', 'birthDate' => '1990-01-31',
+ *           'passportSeria' => 'AA', 'passportNumber' => '1234567', 'birthDate' => '1990-01-31', // yoki 31.01.1990
  *       ],
  *       'insurerIntervalMinutes' => 15, // ixtiyoriy
  *   ],
@@ -60,10 +60,14 @@ class HealthProbe
 
         if (!empty($probe['passportSeria']) && !empty($probe['passportNumber']) && !empty($probe['birthDate'])) {
             $this->measure(S::COMPONENT_IIB, function () use ($probe) {
+                $birthDate = self::toIsoDateTime((string)$probe['birthDate']);
+                if ($birthDate === null) {
+                    throw new \RuntimeException("health.probe.birthDate noto'g'ri: '{$probe['birthDate']}' (YYYY-MM-DD yoki DD.MM.YYYY kerak)");
+                }
                 $dto = $this->lookupService()->getPersonByBirthdateDTO(
                     strtoupper($probe['passportSeria']),
                     (string)$probe['passportNumber'],
-                    (string)$probe['birthDate']
+                    $birthDate
                 );
                 if (!$dto->success) {
                     throw new \RuntimeException("Test shaxs topilmadi ({$this->lookupName()} orqali)");
@@ -111,6 +115,25 @@ class HealthProbe
         Yii::$app->cache->set($key, time(), $intervalSeconds * 2);
 
         return true;
+    }
+
+    /**
+     * Sozlamadagi sanani lookup servislari kutgan formatga o'tkazadi — bot (BotController::toIsoDate())
+     * bilan aynan bir xil: "1990-01-31T<joriy vaqt>.000Z" (createFromFormat '!'siz — vaqt qismi joriy
+     * soatdan olinadi, ishlab turgan kod EAI'ga shunday yuboradi). Oddiy "1990-01-31" ni EAI qabul
+     * qilmaydi (shaxs "topilmadi" bo'lib qaytadi).
+     */
+    public static function toIsoDateTime(string $date): ?string
+    {
+        $date = trim($date);
+        foreach (['Y-m-d', 'd.m.Y'] as $format) {
+            $dt = \DateTime::createFromFormat($format, $date, new \DateTimeZone('UTC'));
+            if ($dt && $dt->format($format) === $date) {
+                return $dt->format('Y-m-d\TH:i:s.v\Z');
+            }
+        }
+
+        return null;
     }
 
     private function isKafolat(): bool

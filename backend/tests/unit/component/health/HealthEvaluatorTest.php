@@ -108,4 +108,15 @@ class HealthEvaluatorTest extends \Codeception\Test\Unit
         $this->assertSame(S::STATUS_OK, E::statusFromProbe(true, 2000));
         $this->assertSame(S::STATUS_DEGRADED, E::statusFromProbe(true, E::SLOW_MS + 1));
     }
+
+    public function testProbeBirthDateMatchesBotFormat()
+    {
+        // Bot EAI'ga shu formatda yuboradi (BotController::toIsoDate(): sana + joriy vaqt, UTC, ".v\Z").
+        $iso = '/^1990-01-31T\d{2}:\d{2}:\d{2}\.000Z$/';
+        $this->assertMatchesRegularExpression($iso, \backend\component\health\HealthProbe::toIsoDateTime('1990-01-31'));
+        $this->assertMatchesRegularExpression($iso, \backend\component\health\HealthProbe::toIsoDateTime('31.01.1990'));
+        $this->assertMatchesRegularExpression($iso, \backend\controllers\BotController::toIsoDate('31.01.1990'));
+        $this->assertNull(\backend\component\health\HealthProbe::toIsoDateTime('1990-02-31'));
+        $this->assertNull(\backend\component\health\HealthProbe::toIsoDateTime('abc'));
+    }
 }
