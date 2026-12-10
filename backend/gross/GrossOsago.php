@@ -155,18 +155,10 @@ class GrossOsago
 
         $contractData = $this->buildContract($policyData, $vehicleResult, $ownerSection, $drivers, $phone, $kbm);
 
-
-        print_r($contractData);
-
-
         $contractResp = $this->call('contract',
             fn() => $this->http->createContract($contractData),
             $sessionDir
         );
-
-
-        print_r($contractResp);
-
 
         if (!$contractResp) throw new RuntimeException("Shartnoma yaratilmadi");
 
