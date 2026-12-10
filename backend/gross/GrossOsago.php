@@ -36,10 +36,17 @@ class GrossOsago
 
     /**
      * Yii::$app->params['gross'] / ['openai'] dan konfiguratsiya yig'adi.
+     *
+     * Cookie (sessiya) fayli standart holatda `@runtime/gross/gross_cookie.txt` — manba papkasida emas
+     * (serverda backend/gross/ git orqali root'ga tegishli, www-data u yerga yoza olmaydi). Navbat worker'i
+     * va health/check bitta sessiyadan foydalanadi; `params['gross']['cookieFile']` bilan o'zgartirish mumkin.
      */
     public static function fromParams(int $chatId = 0, ?string $cookieFile = null): self
     {
         $grossCfg = Yii::$app->params['gross'];
+        $cookieFile ??= isset($grossCfg['cookieFile'])
+            ? Yii::getAlias($grossCfg['cookieFile'])
+            : Yii::getAlias('@runtime/gross') . '/gross_cookie.txt';
 
         return new self([
             'login'        => $grossCfg['login'],
@@ -229,7 +236,11 @@ class GrossOsago
                 if (!$captchaSrc) throw new RuntimeException("Captcha topilmadi");
 
                 $captchaFile = $this->http->loadCaptcha($captchaSrc);
-                $captchaCode = $this->http->solveCaptchaWithOpenAI($captchaFile, $this->openaiApiKey);
+                try {
+                    $captchaCode = $this->http->solveCaptchaWithOpenAI($captchaFile, $this->openaiApiKey);
+                } finally {
+                    @unlink($captchaFile);
+                }
 
                 $loginResponse = $this->http->login($this->login, $this->password, $captchaCode);
             } catch (\Throwable $e) {

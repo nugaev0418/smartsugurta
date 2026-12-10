@@ -143,8 +143,11 @@ Root darajadagi `web-app/` papka — bu Mini App'ning Claude Design orqali chizi
   `CalculateOsagoDTO`, `CreateOsagoDTO`, `PersonByPinflDTO`, `PolicyByIdDTO` va h.k.). Har bir DTO'ning
   o'ziga mos `*Extractor` klassi bor — GraphQL javobini shu DTO'ga map qiladi.
 - **Gross Insurance** — `backend/gross/GrossOsago.php` + `GrossOsagoClient.php` — login, captcha va
-  cookie-sessiya asosida ishlaydigan, brauzer sifatida saytga so'rov yuboruvchi klient (`gross_cookie.txt`,
-  `captcha.jpg`, `loginpage.txt` — runtime/debug fayllari, versiyalanmaydi). Bu integratsiya sinxron emas —
+  cookie-sessiya asosida ishlaydigan, brauzer sifatida saytga so'rov yuboruvchi klient. Sessiya cookie'si
+  `@runtime/gross/gross_cookie.txt` da (`GrossOsago::fromParams()`; to'lov tekshiruvi —
+  `gross_cookie_check.txt`), captcha esa har login uchun `sys_get_temp_dir()`dagi vaqtinchalik faylga yoziladi
+  va darhol o'chiriladi — manba papkasiga (`backend/gross/`) hech narsa yozilmaydi, chunki serverda u
+  www-data uchun yozib bo'lmaydi. Bu integratsiya sinxron emas —
   `backend/queue/GrossOsagoJob.php` orqali `grossQueue`ga navbatga qo'yiladi (qayta urinishlar,
   `maxAttempts`/`retryDelay`/`maxRounds` bilan — oxirgi commitlar shu qayta-urinish logikasi ustida
   ishlangan).
@@ -303,8 +306,9 @@ first/last touch bo'yicha, so'rovnoma (`SurveyStageHandler`) javoblari kesimi, C
 
 ## Muhim eslatmalar
 
-- `backend/gross/` papkasidagi `gross_cookie.txt`, `captcha.jpg`, `loginpage.txt`,
-  `backend/gross/responses/` — Gross integratsiyasi debug/runtime artefaktlari, qo'lda tahrirlanmaydi.
+- `backend/gross/` papkasidagi eski `gross_cookie.txt`, `captcha.jpg`, `loginpage.txt`,
+  `backend/gross/responses/` — Gross integratsiyasining eski debug/runtime artefaktlari (kod endi ularga
+  yozmaydi), qo'lda tahrirlanmaydi.
 - Ildizdagi `uzbek/`, `police.php`, `police_result.html` — `.gitignore`dagi qo'lda sinov/eksperiment
   skriptlari (Uzbekinvest va ERSP prototiplari), ishlab turgan kodning qismi emas; ularga tayanmang.
 - Botga yangi bosqich qo'shganda naqshga rioya qiling: `Pages::` konstantasi → `backend/component/bot/stage/`da

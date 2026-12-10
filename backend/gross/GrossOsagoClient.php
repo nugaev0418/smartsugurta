@@ -152,15 +152,13 @@ class GrossOsagoClient
             throw new Exception("Captcha rasm yuklanmadi");
         }
 
-        $file = dirname($this->cookieFile) . '/captcha.jpg';
-
-        file_put_contents($file, $img);
-        clearstatcache();
-
-        echo "Captcha saqlandi: {$file}\n";
-        echo "Size: " . filesize($file) . " bytes\n";
-
-        flush();
+        // Har jarayon uchun alohida vaqtinchalik fayl (worker, police-check va health/check bir vaqtda
+        // login qilishi mumkin; manba papkasi esa www-data uchun yozib bo'lmaydigan bo'lishi mumkin).
+        // Chaqiruvchi o'qib bo'lgach o'chiradi (GrossOsago::ensureLoggedIn()).
+        $file = tempnam(sys_get_temp_dir(), 'gross_captcha_');
+        if ($file === false || file_put_contents($file, $img) === false) {
+            throw new Exception("Captcha faylga yozilmadi (" . sys_get_temp_dir() . ")");
+        }
 
         return $file;
     }
