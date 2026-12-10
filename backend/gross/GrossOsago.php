@@ -80,6 +80,15 @@ class GrossOsago
         return trim($response) === 'SUCCESS';
     }
 
+    /**
+     * Tizim holati tekshiruvi (HealthProbe): sessiya tirikmi, aks holda login qilib ko'radi.
+     * Polis yaratilmaydi. Muvaffaqiyatsiz bo'lsa exception.
+     */
+    public function probeSession(): void
+    {
+        $this->ensureLoggedIn();
+    }
+
     /** Oxirgi checkPayment() da sayt qaytargan xom javob. */
     public function getLastCheckResponse(): ?string
     {
@@ -210,21 +219,30 @@ class GrossOsago
         }
 
         $this->clearSessionCookie();
+        $runId = 'login-' . date('Y-m-d_H-i-s');
 
         for ($attempt = 1; $attempt <= $maxAttempts; $attempt++) {
-            $html = $this->http->openHome();
+            try {
+                $html = $this->http->openHome();
 
-            $captchaSrc = $this->http->getCaptchaSrc($html);
-            if (!$captchaSrc) throw new RuntimeException("Captcha topilmadi");
+                $captchaSrc = $this->http->getCaptchaSrc($html);
+                if (!$captchaSrc) throw new RuntimeException("Captcha topilmadi");
 
-            $captchaFile = $this->http->loadCaptcha($captchaSrc);
-            $captchaCode = $this->http->solveCaptchaWithOpenAI($captchaFile, $this->openaiApiKey);
+                $captchaFile = $this->http->loadCaptcha($captchaSrc);
+                $captchaCode = $this->http->solveCaptchaWithOpenAI($captchaFile, $this->openaiApiKey);
 
-            $loginResponse = $this->http->login($this->login, $this->password, $captchaCode);
+                $loginResponse = $this->http->login($this->login, $this->password, $captchaCode);
+            } catch (\Throwable $e) {
+                $this->logLogin($runId, $attempt, false, $e->getMessage());
+                throw $e;
+            }
 
             if (stripos($loginResponse, 'name="UserName"') === false) {
+                $this->logLogin($runId, $attempt, true, null);
                 return;
             }
+
+            $this->logLogin($runId, $attempt, false, "Login qabul qilinmadi (captcha noto'g'ri yoki parol xato)");
 
             if ($attempt < $maxAttempts) {
                 sleep(random_int(2, 8));
@@ -368,6 +386,30 @@ class GrossOsago
             ]))->save(false);
         } catch (\Throwable $e) {
             Yii::warning("GrossApiLog yozishda xato: " . $e->getMessage(), 'gross');
+        }
+    }
+
+    /**
+     * Login urinishini gross_api_log'ga yozadi (label "login") — tizim holati monitoringi Gross'ning
+     * o'zi ishlamay qolganini (login/captcha/Cloudflare) arizalar bo'lmasa ham ko'rishi uchun.
+     * Faqat haqiqiy login urinishlari yoziladi (sessiya tirik bo'lsa hech narsa yozilmaydi).
+     */
+    private function logLogin(string $runId, int $attempt, bool $success, ?string $error): void
+    {
+        try {
+            (new GrossApiLog([
+                'provider_id' => \common\models\Police::PROVIDER_GROSS,
+                'chat_id' => $this->chatId ?: null,
+                'run_id' => $runId,
+                'label' => 'login',
+                'attempt' => $attempt,
+                'success' => $success,
+                'request' => null,
+                'response' => null,
+                'error_message' => $error !== null ? mb_substr($error, 0, 512) : null,
+            ]))->save(false);
+        } catch (\Throwable $e) {
+            Yii::warning("GrossApiLog (login) yozishda xato: " . $e->getMessage(), 'gross');
         }
     }
 

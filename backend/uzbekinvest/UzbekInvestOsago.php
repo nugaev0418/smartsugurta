@@ -208,6 +208,15 @@ class UzbekInvestOsago
         return is_string($result) && str_contains($result, 'P9999_USERNAME');
     }
 
+    /**
+     * Tizim holati tekshiruvi (HealthProbe): mavjud umumiy sessiya tirikmi, aks holda login qiladi.
+     * Polis yaratilmaydi. Muvaffaqiyatsiz bo'lsa exception.
+     */
+    public function probeSession(): void
+    {
+        $this->session = $this->client->getSession();
+    }
+
     /** Oxirgi ish yozilgan log papkasi (log o'chirilgan bo'lsa null). */
     public function lastLogDir(): ?string
     {

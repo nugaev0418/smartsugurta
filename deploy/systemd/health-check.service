@@ -1,0 +1,29 @@
+# Tashqi tizimlar (GAI, IIB, Gross, Uzbekinvest) holatini BIR MARTA tekshiradi:
+# faol test so'rovlari + so'nggi arizalar loglari (gross_api_log) -> system_health_state.
+# Holat o'zgarsa log kanaliga xabar yuboriladi. health-check.timer har 5 daqiqada chaqiradi.
+#
+# Faol tekshiruv uchun console/config/params-local.php ga 'health' => ['probe' => [...]]
+# qo'shing (backend/component/health/HealthProbe.php izohiga qarang); berilmasa faqat passiv ishlaydi.
+#
+# O'rnatish (root):
+#   cp deploy/systemd/health-check.service deploy/systemd/health-check.timer /etc/systemd/system/
+#   systemctl daemon-reload
+#   systemctl enable --now health-check.timer
+#
+# Boshqarish:
+#   systemctl list-timers health-check.timer
+#   systemctl start health-check.service      # qo'lda bir marta
+#   journalctl -u health-check -f             # loglar
+#   php yii health/status                     # joriy holat
+
+[Unit]
+Description=Smart Sug'urta - tashqi tizimlar holatini tekshirish
+After=network.target mysql.service
+
+[Service]
+Type=oneshot
+User=www-data
+Group=www-data
+WorkingDirectory=/var/www/smart
+ExecStart=/usr/bin/php /var/www/smart/yii health/check
+TimeoutStartSec=600

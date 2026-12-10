@@ -13,7 +13,8 @@ matnga tegishli).
 Bu — **Yii2 Advanced Project Template** asosidagi PHP ilova bo'lib, Telegram bot orqali avtomobil OSAGO
 sug'urta polisi sotadigan tizim (`smartsugurtabot`). Polisalar ikkita tashqi provayder orqali
 rasmiylashtiriladi — **EuroAsia (EAI)** GraphQL API va **Gross Insurance** (login/captcha/cookie asosida
-"screen-scraping" qiluvchi klient), to'lovlar esa **Paynet** (`flagship.paynet.uz`) orqali amalga oshiriladi.
+"screen-scraping" qiluvchi klient), shuningdek **Uzbekinvest** va **Kafolat** orqali (batafsil quyida),
+to'lovlar esa **Paynet** (`flagship.paynet.uz`) orqali amalga oshiriladi.
 Loyihada uchta standart Yii2 tier bor: `common`, `backend` (admin panel + bot webhook + Mini App API),
 `frontend` (deyarli ishlatilmaydi, faqat `SiteController`), `console` (queue worker/migratsiya).
 
@@ -40,6 +41,9 @@ php yii reminder/expiry-check          # sug'urta muddati tugashi haqida eslatma
 php yii reminder/check-uninsured       # sug'urtasiz avtolarni ERSP tekshiruviga yuborish (osago-check.timer)
 php yii police-check/eai               # to'lov kutilayotgan polislarni tekshirish — eai | gross | uzbekinvest
                                       # (police-check@<provayder>.timer har daqiqada; veb URL/curl EMAS)
+php yii health/check                   # GAI/IIB/Gross/Uzbekinvest holatini tekshirish (health-check.timer, 5 daq)
+php yii health/check --passiveOnly=1   # test so'rovlarisiz, faqat gross_api_log bo'yicha
+php yii health/status                  # joriy holatni ko'rsatish
 ```
 
 ### Testlar (Codeception + PHPUnit)
@@ -132,7 +136,7 @@ Gross navbatiga boradi; ikkalasi ham buni bir xil `isTashkentPlate()` tekshiruvi
 Root darajadagi `web-app/` papka — bu Mini App'ning Claude Design orqali chizilgan maketi
 (`Avtosugurta MiniApp.dc.html` + `support.js`), ishlab turgan kod emas.
 
-### Ikkita sug'urta provayderi
+### Sug'urta provayderlari (lookup: EAI | Kafolat; polisa: Gross | Uzbekinvest)
 
 - **EuroAsia (EAI)** — `backend/component/EuroAsiaService.php` + `backend/models/EuroAsia.php` +
   `backend/component/*Extractor.php`/`*DTO.php` juftliklari (GraphQL javoblarini DTO'ga aylantiradi:
@@ -144,6 +148,19 @@ Root darajadagi `web-app/` papka — bu Mini App'ning Claude Design orqali chizi
   `backend/queue/GrossOsagoJob.php` orqali `grossQueue`ga navbatga qo'yiladi (qayta urinishlar,
   `maxAttempts`/`retryDelay`/`maxRounds` bilan — oxirgi commitlar shu qayta-urinish logikasi ustida
   ishlangan).
+- **Kafolat (kafolat.uz)** — faqat **lookup + narx hisoblash** uchun EAI'ning muqobili (polisa
+  yaratmaydi): `backend/component/KafolatService.php` + `backend/kafolat/KafolatClient.php`, sozlamasi
+  `params['kafolat']` (`baseUrl`, `verifySsl`). Natijani EAI bilan **bir xil DTO'larda** qaytaradi, shuning
+  uchun bot/WebApp o'zgarishsiz ishlaydi; lekin Kafolat kamroq maydon beradi (`pinfl`, `districtId`,
+  `useTerritoryRegionId`, `vehicleGroupId`, alohida ism/familiya yo'q — DTO'da `null`). Xato kodi
+  `636` (`KafolatService::ERR_NO_LICENSE`) = shaxs bor, haydovchilik guvohnomasi yo'q. Qaysi lookup
+  provayderi ishlatilishi admin paneldan tanlanadi: `Setting::getLookupProvider()` →
+  `Setting::LOOKUP_EAI` (standart, ustun/DB bo'lmasa ham) yoki `LOOKUP_KAFOLAT`; tanlovni
+  `VehicleLookupService`/`OwnerLookupService`/`DriverLookupService`/`PremiumCalculationService` o'zlari
+  qiladi (testlar uchun konstruktorda `$provider` bilan majburlash mumkin).
+
+**Ikki xil provayder tanlovi bor, ularni aralashtirmang**: lookup/narx (`getLookupProvider()`: EAI |
+Kafolat) va polisa yaratish (`getOsagoProvider()`: Gross | Uzbekinvest).
 
 ### Queue'lar (yii2-queue, DB drayver)
 
@@ -181,12 +198,46 @@ buyrug'ida ishlatiladi: amaldagi polisasi yo'q avtomobillar har kuni qayta teksh
 ~36 soatda muvaffaqiyatli tekshirilgan) avtomobillarga `osago_no_policy_reminder` matnini har 7 kunda
 bir marta yuboradi (dedup: `osago_expiry_reminder` jadvalida `milestone_days = 0`).
 
+**Polisa job'i butunlay muvaffaqiyatsiz bo'lganda** (`GrossOsagoJob`/`UzbekInvestOsagoJob` barcha
+urinishlardan keyin) — `backend/component/insurance/JobRetryService.php`: agar admin online bo'lsa
+(`Setting::getAdminOnline()`), adminga "qayta urinish" tugmalari yuboriladi (callback prefiksi
+`jobretry:`, `BotCommandRouter`da ushlanadi), foydalanuvchiga "kuting" deyiladi; admin
+`TIMEOUT_SECONDS` (600 s) ichida javob bermasa, `backend/queue/JobRetryTimeoutJob.php` foydalanuvchiga
+oddiy uzilish xabarini yuboradi. Admin offline bo'lsa — darhol uzilish xabari. Qaror atomik UPDATE
+(status 0 → yangi, `common/models/JobRetry.php`) orqali "egallanadi" — ikki marta bosish yoki taymaut
+bilan to'qnashuv polisa dublikatini yaratmaydi.
+
+**To'lov tekshiruvi** (`php yii police-check/<provayder>`) mantig'i
+`backend/component/insurance/PolicePaymentChecker.php`da: status=0 polislarni tekshiradi, to'langanini
+faollashtiradi (PDF → foydalanuvchiga va buyurtmalar kanaliga, foydalanuvchi/referal bonusi). Har bir
+polis alohida try/catch'da; takroriy faollashtirishdan `Police::claimActivation()` himoya qiladi. Bu
+ilgari `PoliceController` veb action'larida bo'lib, cron `curl` bilan chaqirilardi — qaytarmang.
+
 Navbat workerlari alohida process sifatida ishga tushiriladi (`php yii <kanal>/listen`), veb-so'rov ichida
 emas — shuning uchun to'lov/polisa natijasi bot foydalanuvchisiga **keyinroq**, worker ishini tugatgach
 yuboriladi (odatda `Yii::$app->telegram->sendMessage()` to'g'ridan-to'g'ri yoki `BotMessenger` orqali).
 Productionda `erspQueue` uchun tayyor systemd xizmat fayli bor: `deploy/systemd/ersp-queue.service`
 (o'rnatish/boshqarish buyruqlari fayl ichidagi izohlarda) — kodni serverga deploy qilgandan keyin
 `systemctl restart ersp-queue` bilan workerni qayta ishga tushirish kerak.
+
+### Tizim holati monitoringi (GAI, IIB, sug'urta kompaniyalari)
+
+`backend/component/health/`: komponentlar — `gai` (avtomobil), `iib` (shaxs/pasport), `gross`,
+`uzbekinvest` (`common/models/SystemHealthState::COMPONENT_*`); holatlar — noma'lum / yaxshi / uzilish
+bilan / ishlamayapti (`STATUS_*`). `php yii health/check` (`deploy/systemd/health-check.timer`, 5 daq):
+- **Passiv**: so'nggi 20 daqiqadagi `gross_api_log` yozuvlari — `HealthEvaluator::componentForLabel()`
+  label → komponent xaritasi (yangi API qadami qo'shsangiz shu yerga ham qo'shing); urinishlar emas,
+  **run** (`run_id`) darajasida hisoblanadi, kamida 3 ta run bo'lsa ovoz beradi (≥80% yaxshi, <30% ishlamayapti).
+  Gross login urinishlari ham (`label = 'login'`, `GrossOsago::logLogin()`) yoziladi.
+- **Faol** (`HealthProbe`): test avtomobil/shaxs bo'yicha lookup (joriy lookup provayderi orqali, keshsiz)
+  va Gross/Uzbekinvest sessiya tekshiruvi (`probeSession()`, har 15 daq; Uzbekinvest pauzada o'tkaziladi).
+  Polis yaratilmaydi. Test ma'lumotlari `console/config/params-local.php` → `'health' => ['probe' => [...]]`
+  (berilmasa faqat passiv).
+- Yakuniy holat — ikkalasidan yomonrog'i; ketma-ket 2 baholashda tasdiqlansa o'zgaradi (gisterezis,
+  `HealthEvaluator::nextState()`). O'zgarishda log kanaliga (+ kanal alohida bo'lsa adminga) xabar.
+  Natijalar `system_health_check` (7 kun saqlanadi) va `system_health_state` jadvallarida; admin panel →
+  "Tizim holati" (`SystemHealthController`). `SystemHealthState::isHealthy([...])` — boshqa kod uchun
+  (rejadagi kechiktirilgan arizalar avto-navbati shunga tayanadi).
 
 ### Paynet to'lov integratsiyasi
 
@@ -211,6 +262,18 @@ kalit-qiymat global sozlamalar (bot/police/payment on-off). `Text` — ko'p till
 foydalanuvchi xabarlari logi. `Broadcast`/`BroadcastLog` — ommaviy xabar yuborish. `Deeplink` — bot uchun
 deeplink/referral kuzatuvi.
 
+### Marketing atributsiyasi va referal
+
+`/start <payload>` buyrug'i `DeeplinkService` (admin yaratgan `Deeplink` kodlari) va `ReferralService`
+(`ref_...` taklif havolalari, `backend/component/`) orqali ishlanadi; ikkalasi ham
+`MarketingAttributionService`ga yozadi — `marketing_attribution` (har user uchun bitta qator,
+`MarketingAttribution`) va `marketing_touch` (`MarketingTouch`, har bir tegish) jadvallarining **yagona
+yozish nuqtasi**. Attribution `upsert()` (`INSERT ... ON DUPLICATE KEY UPDATE`) bilan yoziladi:
+`first_source`/`first_campaign`/`first_seen_at` faqat qator birinchi yaratilganda yoziladi va hech qachon
+qayta yozilmaydi (race-safe, unique `user_id`). Hisobotlar — `MarketingReportService` (funnel, konversiya
+first/last touch bo'yicha, so'rovnoma (`SurveyStageHandler`) javoblari kesimi, CSV eksport), admin panelda
+`MarketingDashboardController`; komissiya stavkalari — `MarketingCommissionRate`.
+
 ### Telegram API wrapper
 
 `common/eleirbag/Telegram.php` (~64KB) — Telegram Bot API'ning to'liq qo'lda yozilgan wrapper klassi
@@ -222,6 +285,8 @@ deeplink/referral kuzatuvi.
 
 - `backend/gross/` papkasidagi `gross_cookie.txt`, `captcha.jpg`, `loginpage.txt`,
   `backend/gross/responses/` — Gross integratsiyasi debug/runtime artefaktlari, qo'lda tahrirlanmaydi.
+- Ildizdagi `uzbek/`, `police.php`, `police_result.html` — `.gitignore`dagi qo'lda sinov/eksperiment
+  skriptlari (Uzbekinvest va ERSP prototiplari), ishlab turgan kodning qismi emas; ularga tayanmang.
 - Botga yangi bosqich qo'shganda naqshga rioya qiling: `Pages::` konstantasi → `backend/component/bot/stage/`da
   `BotStageInterface`ni amalga oshiruvchi klass (yoki mavjudiga metod) → `BotController::buildStageRegistry()`ga
   bitta `register()` qatori. Bosqichlar orasidagi o'tish kerak bo'lsa, tegishli stage-handler klassni

@@ -1,0 +1,13 @@
+# health-check.service'ni har 5 daqiqada ishga tushiradi. Oldingi ishga tushirish
+# hali tugamagan bo'lsa, systemd yangisini boshlamaydi.
+# O'rnatish buyruqlari health-check.service ichidagi izohlarda.
+
+[Unit]
+Description=Smart Sug'urta - tizim holatini har 5 daqiqada tekshirish
+
+[Timer]
+OnCalendar=*-*-* *:00/5:00
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target
