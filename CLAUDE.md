@@ -147,7 +147,26 @@ Root darajadagi `web-app/` papka — bu Mini App'ning Claude Design orqali chizi
   `@runtime/gross/gross_cookie.txt` da (`GrossOsago::fromParams()`; to'lov tekshiruvi —
   `gross_cookie_check.txt`), captcha esa har login uchun `sys_get_temp_dir()`dagi vaqtinchalik faylga yoziladi
   va darhol o'chiriladi — manba papkasiga (`backend/gross/`) hech narsa yozilmaydi, chunki serverda u
-  www-data uchun yozib bo'lmaydi. Bu integratsiya sinxron emas —
+  www-data uchun yozib bo'lmaydi.
+  **Endpointlar (2026-12 holatiga, sayt so'rovlarini kuzatib tasdiqlangan):**
+  - ERSP lookup (vehicle, pinfl-v2, is-pensioner, passport-birth-date-v2, driver-summary-v2,
+    driver-coefficient, inn) — `POST https://api.gross.uz/api/provider/get-data`, tana
+    `{"url": "https://ersp-proxy.gross.uz/api/provider/<yo'l>", "payload": {...}}`, sarlavhalar
+    `Authorization: Bearer …` + `X-Osago-User`/`X-Osago-Sign-Ts`/`X-Osago-Sign`
+    (`GrossOsagoClient::providerRequest()`). Eski `osago.gross.uz/api/ersp-integration-v3/endpoints/provider.php`
+    endi 403 qaytaradi — qaytarmang.
+  - Token va imzo sarlavhalari sessiya bilan olingan `/osago/index.php?ln=2` HTML'idan ajratiladi
+    (`window.provider_host`, `window.api_token`, `window.api_sign_headers`, `submit_url`, `submit_headers`) —
+    `GrossOsagoClient::getApiConfig()`, 120 s keshlanadi, 401/403 bo'lsa yangilanadi. Imzo vaqtga bog'liq.
+  - Shartnoma — `POST https://api.gross.uz/api/osgo/contract/create` (imzo sarlavhalari bilan, `Authorization`siz).
+  - Telefon: `phoneNumberChecker`ga `"+998 97 910 05 53"`, shartnomadagi `applicant.phone`ga `" 97 910 05 53"`
+    (`GrossOsagoClient::formatPhoneLikeSite()`).
+  - To'lov: `epolis_oplata.php` ga forma POST (Click `payment_method=5`, Payme `4` + `payme_type=cabinet`),
+    havola `extractPaymentLink()` bilan olinadi. To'lov holati — `GET /epolis/check_oplata.php?anketa_id=…`,
+    javob `SUCCESS` bo'lsa to'langan (sayt o'zi ham shu so'rovni muntazam yuboradi).
+  - Saytdagi `GET api.gross.uz/api/black/list/check` va `premium/calculate` faqat ekran uchun — kodda yo'q.
+
+  Bu integratsiya sinxron emas —
   `backend/queue/GrossOsagoJob.php` orqali `grossQueue`ga navbatga qo'yiladi (qayta urinishlar,
   `maxAttempts`/`retryDelay`/`maxRounds` bilan — oxirgi commitlar shu qayta-urinish logikasi ustida
   ishlangan).
