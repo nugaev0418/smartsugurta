@@ -5,6 +5,7 @@ namespace backend\queue;
 use backend\component\insurance\InsuranceRecordPersister;
 use backend\component\insurance\JobRetryService;
 use backend\component\insurance\OsagoApplicationData;
+use backend\component\insurance\OsagoDeferralService;
 use backend\component\insurance\OsagoSubmissionService;
 use backend\component\LogChannel;
 use backend\models\EuroAsia;
@@ -35,6 +36,8 @@ class UzbekInvestOsagoJob extends BaseObject implements RetryableJobInterface
     public int   $retryDelay      = 10;
     public int   $maxRounds       = 2;
     public int   $roundDelay      = 40;
+    /** OsagoDeferral id — operator qayta urinishi yoki kechiktirilgan arizaning avto-navbati. */
+    public ?int  $deferralId      = null;
     private ?string $lastError    = null;
 
     public function __construct(array $data)
@@ -43,6 +46,7 @@ class UzbekInvestOsagoJob extends BaseObject implements RetryableJobInterface
         $this->policyDataEAI   = $data['policyDataEAI'];
         $this->applicationData = $data['applicationData'] ?? [];
         $this->chatId          = (int) $data['chat_id'];
+        $this->deferralId      = isset($data['deferral_id']) ? (int) $data['deferral_id'] : null;
     }
 
     /** Ish o'z budjetidan oldin majburan o'ldirilmasligi uchun (GrossOsagoJob::getTtr() bilan bir xil sabab). */
@@ -62,6 +66,12 @@ class UzbekInvestOsagoJob extends BaseObject implements RetryableJobInterface
 
     public function execute($queue): void
     {
+        // Ariza allaqachon yaratilgan (masalan, operator qayta urinishi orqali) yoki bekor qilingan.
+        if ((new OsagoDeferralService())->isClosed($this->deferralId)) {
+            $this->sendMessageAdmin("ℹ️ UzbekInvestOsagoJob: kechiktirilgan ariza #{$this->deferralId} allaqachon yopilgan — o'tkazib yuborildi.");
+            return;
+        }
+
         // Navbatda turgan ariza pauza boshlanishidan oldin qo'yilgan bo'lsa: bot Uzbekinvest'ga kirmaydi,
         // shuning uchun ariza Gross'ga o'tkaziladi (foydalanuvchi kutib qolmasin).
         if (Setting::isUzbekinvestPaused() && $this->rerouteToGross()) {
@@ -93,7 +103,8 @@ class UzbekInvestOsagoJob extends BaseObject implements RetryableJobInterface
             $this->chatId,
             Police::PROVIDER_UZBEKINVEST,
             (string)$this->lastError,
-            'uzbekInvestQueue'
+            'uzbekInvestQueue',
+            $this->deferralId
         );
         if (!$offered) {
             $this->sendMessage($this->chatId, JobRetryService::userFailureMessage());
@@ -112,7 +123,8 @@ class UzbekInvestOsagoJob extends BaseObject implements RetryableJobInterface
             $jobId = Yii::createObject(OsagoSubmissionService::class)->queueForProvider(
                 OsagoApplicationData::fromArray($this->applicationData),
                 $botuser,
-                Police::PROVIDER_GROSS
+                Police::PROVIDER_GROSS,
+                $this->deferralId
             );
             $this->sendMessageAdmin("⏸ Uzbekinvest pauzada: ariza Gross navbatiga o'tkazildi (job " . json_encode($jobId) . ", chat {$this->chatId}).");
 
@@ -162,6 +174,12 @@ class UzbekInvestOsagoJob extends BaseObject implements RetryableJobInterface
                         $this->chatId,
                         "Arizangiz qabul qilindi, to'lov havolasini tez orada yuboramiz. Savollar bo'lsa operator bilan bog'laning."
                     );
+                    try {
+                        // Shartnoma yaratilgan — kechiktirilgan ariza qayta navbatga tushmasin.
+                        (new OsagoDeferralService())->markDone($this->deferralId, null);
+                    } catch (\Throwable $deferralError) {
+                        Yii::error("OsagoDeferral #{$this->deferralId} yopilmadi: " . $deferralError->getMessage(), 'uzbekinvest');
+                    }
 
                     return true;
                 }
@@ -202,9 +220,19 @@ class UzbekInvestOsagoJob extends BaseObject implements RetryableJobInterface
                     $this->sendMessageAdmin("⚠️ Polis #{$police->id} uchun vehicle/owner/driver saqlanmadi: " . $persistError->getMessage());
                 }
 
+                $fromDeferral = false;
+                try {
+                    $fromDeferral = (new OsagoDeferralService())->markDone($this->deferralId, $police->id);
+                } catch (\Throwable $deferralError) {
+                    Yii::error("OsagoDeferral #{$this->deferralId} yopilmadi: " . $deferralError->getMessage(), 'uzbekinvest');
+                }
+
                 // Polis allaqachon yaratilgan: xabar yuborishdagi xato qayta urinishga olib kelmasin.
                 try {
                     $text = $this->getInsuranceReadyPaymentText($botuser, $police, $gateway, $paymentUrl);
+                    if ($fromDeferral) {
+                        $text = (new OsagoDeferralService())->text('osago_defer_done_prefix', $this->getUserLang($botuser)) . "\n\n" . $text;
+                    }
                     $this->sendMessageWithPaymentButton($this->chatId, $text, $gateway, $paymentUrl);
                 } catch (\Throwable $notifyError) {
                     Yii::error("Uzbekinvest: foydalanuvchiga xabar yuborilmadi (police #{$police->id}): " . $notifyError->getMessage(), 'uzbekinvest');

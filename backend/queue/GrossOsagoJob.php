@@ -5,6 +5,7 @@ namespace backend\queue;
 use backend\component\EuroAsiaService;
 use backend\component\insurance\InsuranceRecordPersister;
 use backend\component\insurance\JobRetryService;
+use backend\component\insurance\OsagoDeferralService;
 use backend\component\LogChannel;
 use backend\gross\GrossOsago;
 use backend\models\EuroAsia;
@@ -27,6 +28,8 @@ class GrossOsagoJob extends BaseObject implements RetryableJobInterface
     public int    $retryDelay      = 10;
     public int    $maxRounds       = 2;
     public int    $roundDelay      = 40;
+    /** OsagoDeferral id — operator qayta urinishi yoki kechiktirilgan arizaning avto-navbati. */
+    public ?int   $deferralId      = null;
     private ?string $lastError     = null;
 
     public function __construct(array $data)
@@ -35,6 +38,7 @@ class GrossOsagoJob extends BaseObject implements RetryableJobInterface
         $this->policyDataEAI   = $data['policyDataEAI'];
         $this->applicationData = $data['applicationData'] ?? [];
         $this->chatId          = (int) $data['chat_id'];
+        $this->deferralId      = isset($data['deferral_id']) ? (int) $data['deferral_id'] : null;
     }
 
     /**
@@ -67,6 +71,12 @@ class GrossOsagoJob extends BaseObject implements RetryableJobInterface
 
     public function execute($queue): void
     {
+        // Ariza allaqachon yaratilgan (masalan, operator qayta urinishi orqali) yoki bekor qilingan.
+        if ((new OsagoDeferralService())->isClosed($this->deferralId)) {
+            $this->sendMessageAdmin("ℹ️ GrossOsagoJob: kechiktirilgan ariza #{$this->deferralId} allaqachon yopilgan — o'tkazib yuborildi.");
+            return;
+        }
+
         for ($round = 1; $round <= $this->maxRounds; $round++) {
             Yii::info("GrossOsagoJob (pid: " . getmypid() . ") - {$round}/{$this->maxRounds}-tsikl boshlandi", 'gross');
 
@@ -96,7 +106,8 @@ class GrossOsagoJob extends BaseObject implements RetryableJobInterface
             $this->chatId,
             Police::PROVIDER_GROSS,
             (string)$this->lastError,
-            'grossQueue'
+            'grossQueue',
+            $this->deferralId
         );
         if (!$offered) {
             $this->sendMessage($this->chatId, JobRetryService::userFailureMessage());
@@ -171,7 +182,17 @@ class GrossOsagoJob extends BaseObject implements RetryableJobInterface
                     ['run_id' => basename($result['session_dir'])]
                 );
 
+                $fromDeferral = false;
+                try {
+                    $fromDeferral = (new OsagoDeferralService())->markDone($this->deferralId, $police->id);
+                } catch (\Throwable $deferralError) {
+                    Yii::error("OsagoDeferral #{$this->deferralId} yopilmadi: " . $deferralError->getMessage(), 'gross');
+                }
+
                 $text = $this->getInsuranceReadyPaymentText($botuser, $police, $result);
+                if ($fromDeferral) {
+                    $text = (new OsagoDeferralService())->text('osago_defer_done_prefix', $this->getUserLang($botuser)) . "\n\n" . $text;
+                }
 
                 $this->sendMessageWithPaymentButton($this->chatId, $text, $result['gateway'], $result['payment_url']);
 

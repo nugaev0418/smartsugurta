@@ -4,6 +4,7 @@ namespace backend\component\bot;
 
 use backend\component\bot\stage\AdminStageHandler;
 use backend\component\insurance\JobRetryService;
+use backend\component\insurance\OsagoDeferralService;
 use backend\component\bot\stage\LangStageHandler;
 use backend\component\bot\stage\MainMenuStageHandler;
 use backend\component\bot\stage\MyVehiclesStageHandler;
@@ -30,7 +31,8 @@ class BotCommandRouter
         private WalletStageHandler $walletStage,
         private AdminStageHandler $adminStage,
         private MyVehiclesStageHandler $myVehiclesStage,
-        private JobRetryService $jobRetry
+        private JobRetryService $jobRetry,
+        private OsagoDeferralService $deferrals
     ) {
     }
 
@@ -43,6 +45,12 @@ class BotCommandRouter
         // Admin tugmasi: muvaffaqiyatsiz polisa job'ini qayta urinishga yuborish ("jobretry:<id>:<provayder|0>")
         if (str_starts_with($ctx->text, JobRetryService::CALLBACK_PREFIX)) {
             $this->handleJobRetry($ctx);
+            return true;
+        }
+
+        // Foydalanuvchi tugmasi: kechiktirish taklifiga javob ("defer:<id>:1|0")
+        if (str_starts_with($ctx->text, OsagoDeferralService::CALLBACK_PREFIX)) {
+            $this->handleDeferralAnswer($ctx);
             return true;
         }
 
@@ -123,6 +131,29 @@ class BotCommandRouter
             ]);
         } catch (\Throwable $e) {
             \Yii::warning('jobretry callback javobi: ' . $e->getMessage(), 'uzbekinvest');
+        }
+
+        $ctx->sendMessage($result);
+    }
+
+    private function handleDeferralAnswer(BotContext $ctx): void
+    {
+        if (!preg_match('/^defer:(\d+):([01])$/', $ctx->text, $m)) {
+            return;
+        }
+
+        $result = $this->deferrals->answer((int)$m[1], (int)$ctx->chat_id, $m[2] === '1');
+
+        try {
+            $ctx->telegram->answerCallbackQuery(['callback_query_id' => $ctx->telegram->Callback_ID()]);
+            // Tugmalarni olib tashlaymiz: ikkinchi marta bosilmasin
+            $ctx->telegram->editMessageReplyMarkup([
+                'chat_id' => $ctx->chat_id,
+                'message_id' => $ctx->telegram->MessageID(),
+                'reply_markup' => $ctx->telegram->buildInlineKeyBoard([]),
+            ]);
+        } catch (\Throwable $e) {
+            \Yii::warning('defer callback javobi: ' . $e->getMessage(), 'deferral');
         }
 
         $ctx->sendMessage($result);

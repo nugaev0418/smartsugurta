@@ -12,6 +12,7 @@ namespace common\models;
  * @property string|null $reason
  * @property int $status STATUS_*
  * @property int|null $retried_provider
+ * @property int|null $deferral_id OsagoDeferral — foydalanuvchiga yuborilgan kechiktirish taklifi
  * @property string|null $created_at
  * @property string|null $resolved_at
  */
@@ -32,7 +33,7 @@ class JobRetry extends \yii\db\ActiveRecord
     {
         return [
             [['chat_id', 'application_data', 'failed_provider'], 'required'],
-            [['chat_id', 'failed_provider', 'status', 'retried_provider'], 'integer'],
+            [['chat_id', 'failed_provider', 'status', 'retried_provider', 'deferral_id'], 'integer'],
             [['application_data'], 'string'],
             [['reason'], 'string', 'max' => 512],
             [['created_at', 'resolved_at'], 'safe'],

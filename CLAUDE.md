@@ -199,13 +199,24 @@ buyrug'ida ishlatiladi: amaldagi polisasi yo'q avtomobillar har kuni qayta teksh
 bir marta yuboradi (dedup: `osago_expiry_reminder` jadvalida `milestone_days = 0`).
 
 **Polisa job'i butunlay muvaffaqiyatsiz bo'lganda** (`GrossOsagoJob`/`UzbekInvestOsagoJob` barcha
-urinishlardan keyin) — `backend/component/insurance/JobRetryService.php`: agar admin online bo'lsa
-(`Setting::getAdminOnline()`), adminga "qayta urinish" tugmalari yuboriladi (callback prefiksi
-`jobretry:`, `BotCommandRouter`da ushlanadi), foydalanuvchiga "kuting" deyiladi; admin
-`TIMEOUT_SECONDS` (600 s) ichida javob bermasa, `backend/queue/JobRetryTimeoutJob.php` foydalanuvchiga
-oddiy uzilish xabarini yuboradi. Admin offline bo'lsa — darhol uzilish xabari. Qaror atomik UPDATE
-(status 0 → yangi, `common/models/JobRetry.php`) orqali "egallanadi" — ikki marta bosish yoki taymaut
-bilan to'qnashuv polisa dublikatini yaratmaydi.
+urinishlardan keyin) — `backend/component/insurance/JobRetryService::offerRetry()` ikki narsani
+**parallel** qiladi:
+1. **Foydalanuvchiga kechiktirish taklifi** (`OsagoDeferralService::offer()`, jadval `osago_deferral`,
+   model `common/models/OsagoDeferral.php`): "tizim tiklanganda yaratib, to'lov havolasini
+   yuboraylikmi?" — tugmalar `defer:<id>:1|0` (`BotCommandRouter` → `answer()`). Rozi bo'lsa
+   `STATUS_ACCEPTED` — admin panel → "Kechiktirilgan arizalar" (`OsagoDeferralController`) dan
+   `dispatch()` orqali navbatga qo'yiladi (o'tib ketgan boshlanish sanasi bugunga suriladi).
+   Matnlar `Text` jadvalida (`osago_defer_*`).
+2. **Operatorga qayta urinish tugmalari** (admin online bo'lsa, `Setting::getAdminOnline()`; callback
+   `jobretry:`); `TIMEOUT_SECONDS` (600 s) ichida javob bo'lmasa `JobRetryTimeoutJob`. Taklif yuborilgan
+   bo'lsa bekor qilish/taymaut foydalanuvchiga uzilish xabarini YUBORMAYDI (taklif o'z kuchida).
+
+**Dublikatdan himoya**: deferral id `queueForProvider(..., $deferralId)` orqali job'ga
+(`GrossOsagoJob`/`UzbekInvestOsagoJob::$deferralId`, `job_retry.deferral_id`) uzatiladi; job boshida
+`isClosed()` (DONE/CANCELLED bo'lsa hech narsa qilmaydi), polis saqlangach `markDone()`. Qayta urinish
+yiqilsa yangi taklif yuborilmaydi — `onJobFailed()` (avto-navbatdagi ariza `MAX_ATTEMPTS`=3 dan keyin
+FAILED). Barcha holat o'tishlari (JobRetry ham, OsagoDeferral ham) atomik `updateAll(..., ['status' => eski])`.
+Taklif yuborib bo'lmasa — avvalgi xatti-harakat ("kuting" yoki `userFailureMessage()`).
 
 **To'lov tekshiruvi** (`php yii police-check/<provayder>`) mantig'i
 `backend/component/insurance/PolicePaymentChecker.php`da: status=0 polislarni tekshiradi, to'langanini

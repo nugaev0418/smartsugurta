@@ -2,6 +2,7 @@
 
 namespace backend\controllers;
 
+use common\models\OsagoDeferral;
 use common\models\SystemHealthCheck;
 use common\models\SystemHealthState;
 use yii\web\Controller;
@@ -45,6 +46,7 @@ class SystemHealthController extends Controller
             'hours' => $hours,
             'timeline' => $timeline,
             'recentChecks' => $recentChecks,
+            'waitingDeferrals' => (int)OsagoDeferral::find()->where(['status' => OsagoDeferral::STATUS_ACCEPTED])->count(),
         ]);
     }
 }

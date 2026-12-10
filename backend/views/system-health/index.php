@@ -10,6 +10,7 @@ use yii\helpers\Html;
 /** @var string[] $hours */
 /** @var array<string, array<string,int>> $timeline */
 /** @var SystemHealthCheck[] $recentChecks */
+/** @var int $waitingDeferrals */
 
 $this->title = 'Tizim holati';
 $this->params['breadcrumbs'][] = $this->title;
@@ -18,6 +19,13 @@ $componentNames = SystemHealthState::componentNames();
 $statusNames = SystemHealthState::statusNames();
 ?>
 <div class="system-health-index">
+
+    <?php if ($waitingDeferrals > 0): ?>
+        <div class="alert alert-warning">
+            🕓 Tizim tiklanishini kutayotgan arizalar: <b><?= $waitingDeferrals ?></b> —
+            <?= Html::a("ko'rish", ['/osago-deferral/index', 'status' => \common\models\OsagoDeferral::STATUS_ACCEPTED]) ?>
+        </div>
+    <?php endif; ?>
 
     <div class="row row-cards mb-3">
         <?php foreach ($componentNames as $component => $name):

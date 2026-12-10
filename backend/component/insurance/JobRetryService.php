@@ -12,11 +12,13 @@ use Yii;
 
 /**
  * Polisa job'i (Gross/Uzbekinvest) barcha urinishdan so'ng muvaffaqiyatsiz bo'lganda:
- *  - admin online bo'lsa (Setting::getAdminOnline()) — adminga "qayta urinish" tugmalari
- *    yuboriladi, foydalanuvchiga "kuting" deyiladi; admin TIMEOUT_SECONDS ichida javob
- *    bermasa, foydalanuvchiga odatdagi uzilish xabari yuboriladi;
- *  - aks holda offerRetry() false qaytaradi va chaqiruvchi foydalanuvchiga darhol
- *    uzilish xabarini yuboradi (avvalgi xatti-harakat).
+ *  - foydalanuvchiga DARHOL kechiktirish taklifi yuboriladi (OsagoDeferralService::offer():
+ *    "tizim tiklanganda yaratib, to'lov havolasini yuboraylikmi?"); qayta urinish ham yiqilsa
+ *    (job'da deferralId bor) yangi taklif yuborilmaydi — OsagoDeferralService::onJobFailed();
+ *  - parallel ravishda, admin online bo'lsa (Setting::getAdminOnline()) — adminga "qayta urinish"
+ *    tugmalari yuboriladi (operator provayderni almashtirib ko'rishi mumkin); qayta urinish
+ *    job'i ham shu deferralId'ni olib yuradi, shuning uchun polisa ikki marta yaratilmaydi;
+ *  - taklif yuborib bo'lmasa — avvalgi xatti-harakat: admin javobini kutish yoki uzilish xabari.
  *
  * Bir qaror faqat bir marta qabul qilinadi: holat atomik UPDATE (status 0 -> yangi) orqali
  * "egallanadi", shuning uchun tugma ikki marta bosilsa yoki taymaut bilan to'qnashsa,
@@ -37,16 +39,28 @@ class JobRetryService
      * @param string $queueComponent  taymaut job'i qo'yiladigan navbat komponenti ('grossQueue' / 'uzbekInvestQueue')
      * @return bool true — admin ishga tortildi (foydalanuvchiga xabar yuborildi); false — chaqiruvchi o'zi xabar beradi
      */
-    public function offerRetry(array $applicationData, int $chatId, int $failedProvider, string $reason, string $queueComponent): bool
+    public function offerRetry(array $applicationData, int $chatId, int $failedProvider, string $reason, string $queueComponent, ?int $deferralId = null): bool
     {
+        // Foydalanuvchi bilan bog'liq qism: yangi taklif yoki mavjud kechiktirilgan arizani yangilash.
+        $deferrals = new OsagoDeferralService();
+        if ($deferralId) {
+            $deferrals->onJobFailed($deferralId, $reason);
+            $userInformed = true; // taklif avvalroq yuborilgan
+        } else {
+            $deferralId = $deferrals->offer($applicationData, $chatId, $failedProvider, $reason)?->id;
+            $userInformed = $deferralId !== null;
+        }
+
         if (!Setting::getAdminOnline() || empty($applicationData['plateNumber'])) {
             // Admin offline: tugmasiz, lekin shu bilan to'liq ma'lumotli xabar adminga baribir boradi.
             $this->sendToAdmin(
-                $this->failureText(null, $applicationData, $chatId, $failedProvider, $reason)
-                . "\n\nAdmin offline — foydalanuvchiga uzilish xabari yuborildi."
+                $this->failureText(null, $applicationData, $chatId, $failedProvider, $reason, $deferralId)
+                . ($userInformed
+                    ? "\n\nAdmin offline — foydalanuvchiga kechiktirish taklif qilingan."
+                    : "\n\nAdmin offline — foydalanuvchiga uzilish xabari yuborildi.")
             );
 
-            return false;
+            return $userInformed;
         }
 
         $record = new JobRetry([
@@ -55,9 +69,10 @@ class JobRetryService
             'failed_provider' => $failedProvider,
             'reason' => mb_substr($reason, 0, 500),
             'status' => JobRetry::STATUS_PENDING,
+            'deferral_id' => $deferralId,
         ]);
         if (!$record->save(false)) {
-            return false;
+            return $userInformed;
         }
 
         try {
@@ -66,7 +81,7 @@ class JobRetryService
 
             Yii::$app->telegram->sendMessage([
                 'chat_id' => BotController::ADMIN_ID,
-                'text' => $this->failureText($record->id, $applicationData, $chatId, $failedProvider, $reason),
+                'text' => $this->failureText($record->id, $applicationData, $chatId, $failedProvider, $reason, $deferralId),
                 'parse_mode' => 'HTML',
                 'reply_markup' => Yii::$app->telegram->buildInlineKeyBoard([
                     [
@@ -86,10 +101,12 @@ class JobRetryService
                 ['id' => $record->id, 'status' => JobRetry::STATUS_PENDING]
             );
 
-            return false;
+            return $userInformed;
         }
 
-        $this->notifyUser($chatId, "Arizangiz qayta tekshirilmoqda, iltimos biroz kuting.\nВаша заявка перепроверяется, пожалуйста, подождите.");
+        if (!$userInformed) {
+            $this->notifyUser($chatId, "Arizangiz qayta tekshirilmoqda, iltimos biroz kuting.\nВаша заявка перепроверяется, пожалуйста, подождите.");
+        }
 
         return true;
     }
@@ -127,9 +144,19 @@ class JobRetryService
         }
 
         if ($choice === 0) {
+            if ($record->deferral_id) {
+                // Foydalanuvchida kechiktirish taklifi bor — uzilish xabari yuborilmaydi.
+                return "❌ #{$retryId} bekor qilindi (foydalanuvchida kechiktirish taklifi #{$record->deferral_id} bor).";
+            }
             $this->notifyUser((int)$record->chat_id, self::userFailureMessage());
 
             return "❌ #{$retryId} bekor qilindi, foydalanuvchiga xabar yuborildi.";
+        }
+
+        if ((new OsagoDeferralService())->isClosed($record->deferral_id ? (int)$record->deferral_id : null)) {
+            JobRetry::updateAll(['status' => JobRetry::STATUS_CANCELLED], ['id' => $retryId]);
+
+            return "ℹ️ #{$retryId}: ariza allaqachon yaratilgan yoki bekor qilingan — qayta yuborilmadi.";
         }
 
         try {
@@ -139,10 +166,14 @@ class JobRetryService
             }
 
             $data = OsagoApplicationData::fromArray(json_decode($record->application_data, true) ?: []);
-            $jobId = Yii::createObject(OsagoSubmissionService::class)->queueForProvider($data, $botuser, $choice);
+            $jobId = Yii::createObject(OsagoSubmissionService::class)
+                ->queueForProvider($data, $botuser, $choice, $record->deferral_id ? (int)$record->deferral_id : null);
         } catch (\Throwable $e) {
             Yii::error("JobRetry #{$retryId} qayta yuborilmadi: " . $e->getMessage(), 'uzbekinvest');
             JobRetry::updateAll(['status' => JobRetry::STATUS_FAILED], ['id' => $retryId]);
+            if ($record->deferral_id) {
+                return "⚠️ #{$retryId} qayta yuborilmadi: " . $e->getMessage() . "\nFoydalanuvchida kechiktirish taklifi #{$record->deferral_id} bor.";
+            }
             $this->notifyUser((int)$record->chat_id, self::userFailureMessage());
 
             return "⚠️ #{$retryId} qayta yuborilmadi: " . $e->getMessage() . "\nFoydalanuvchiga uzilish xabari yuborildi.";
@@ -169,11 +200,15 @@ class JobRetryService
             return;
         }
 
-        $this->notifyUser((int)$record->chat_id, self::userFailureMessage());
+        if (!$record->deferral_id) {
+            $this->notifyUser((int)$record->chat_id, self::userFailureMessage());
+        }
         try {
             Yii::$app->telegram->sendMessage([
                 'chat_id' => BotController::ADMIN_ID,
-                'text' => "⏱ #{$retryId}: vaqt tugadi, foydalanuvchiga uzilish xabari yuborildi.",
+                'text' => $record->deferral_id
+                    ? "⏱ #{$retryId}: vaqt tugadi (foydalanuvchida kechiktirish taklifi #{$record->deferral_id} bor)."
+                    : "⏱ #{$retryId}: vaqt tugadi, foydalanuvchiga uzilish xabari yuborildi.",
             ]);
         } catch (\Throwable $e) {
             Yii::warning("JobRetry #{$retryId} taymaut xabari adminga yuborilmadi: " . $e->getMessage(), 'uzbekinvest');
@@ -187,7 +222,7 @@ class JobRetryService
      * yaratishi yoki muammoni tekshirishi mumkin bo'lishi uchun). $retryId berilsa tugmalar bilan
      * birga ishlatiladi.
      */
-    private function failureText(?int $retryId, array $d, int $chatId, int $failedProvider, string $reason): string
+    private function failureText(?int $retryId, array $d, int $chatId, int $failedProvider, string $reason, ?int $deferralId = null): string
     {
         $h = fn($v) => htmlspecialchars((string)$v, ENT_QUOTES | ENT_HTML401);
         $date = fn($iso) => $iso ? $h(substr((string)$iso, 0, 10)) : '—';
@@ -234,9 +269,15 @@ class JobRetryService
             }
         }
 
+        if ($deferralId) {
+            $lines[] = '';
+            $lines[] = "🕓 Foydalanuvchiga kechiktirish taklif qilindi (ariza #{$deferralId}): rozi bo'lsa, tizim tiklanganda avtomatik yaratiladi.";
+        }
+
         if ($retryId) {
             $lines[] = '';
-            $lines[] = 'Qayta urinish uchun provayderni tanlang. ' . (int)(self::TIMEOUT_SECONDS / 60) . " daqiqada javob bo'lmasa, foydalanuvchiga uzilish xabari yuboriladi.";
+            $lines[] = 'Qayta urinish uchun provayderni tanlang. ' . (int)(self::TIMEOUT_SECONDS / 60) . ' daqiqada javob bo\'lmasa, '
+                . ($deferralId ? 'taklif o\'z kuchida qoladi.' : 'foydalanuvchiga uzilish xabari yuboriladi.');
         }
 
         return implode("\n", $lines);

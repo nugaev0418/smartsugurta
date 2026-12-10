@@ -41,26 +41,35 @@ class OsagoSubmissionService
      * Arizani berilgan provayderning navbatiga qo'yadi (Gross yoki Uzbekinvest) va job id qaytaradi.
      * submit() (tanlangan provayder) va JobRetryService (admin qayta urinishda provayderni o'zi
      * tanlaydi) ikkalasi ham shu yerdan foydalanadi.
+     *
+     * $deferralId — ariza OsagoDeferral'ga bog'langan bo'lsa (operator qayta urinishi yoki
+     * kechiktirilgan arizaning avto-navbati), job uni olib yuradi: dublikatdan himoya uchun.
      */
-    public function queueForProvider(OsagoApplicationData $data, Botuser $botuser, int $provider): mixed
+    public function queueForProvider(OsagoApplicationData $data, Botuser $botuser, int $provider, ?int $deferralId = null, int $delaySeconds = 0): mixed
     {
         $eaiPayload = $this->builder->buildEaiPayload($data);
 
         if ($provider === Police::PROVIDER_UZBEKINVEST) {
-            return Yii::$app->uzbekInvestQueue->push(new UzbekInvestOsagoJob([
+            $queue = Yii::$app->uzbekInvestQueue;
+            $job = new UzbekInvestOsagoJob([
                 'policyData' => $this->builder->buildUzbekinvestPayload($data),
                 'policyDataEAI' => $eaiPayload,
                 'chat_id' => $botuser->chat_id,
                 'applicationData' => (array)$data,
-            ]));
+                'deferral_id' => $deferralId,
+            ]);
+        } else {
+            $queue = Yii::$app->grossQueue;
+            $job = new GrossOsagoJob([
+                'policyDataGross' => $this->builder->buildGrossPayload($data),
+                'policyDataEAI' => $eaiPayload,
+                'chat_id' => $botuser->chat_id,
+                'applicationData' => (array)$data,
+                'deferral_id' => $deferralId,
+            ]);
         }
 
-        return Yii::$app->grossQueue->push(new GrossOsagoJob([
-            'policyDataGross' => $this->builder->buildGrossPayload($data),
-            'policyDataEAI' => $eaiPayload,
-            'chat_id' => $botuser->chat_id,
-            'applicationData' => (array)$data,
-        ]));
+        return $delaySeconds > 0 ? $queue->delay($delaySeconds)->push($job) : $queue->push($job);
     }
 
     public function submit(OsagoApplicationData $data, Botuser $botuser, bool $allowDirectEaiForTashkent): OsagoSubmissionResult
