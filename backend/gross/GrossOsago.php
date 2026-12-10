@@ -22,6 +22,12 @@ class GrossOsago
     private int $reloginCount = 0;
     private const MAX_RELOGIN = 2;
 
+    /**
+     * Har bir Gross API so'rovi (vehicle, owner, passport, contract va h.k.) uchun urinishlar soni.
+     * Ko'proq qayta urinish GrossOsagoJob darajasida (maxAttempts/maxRounds) bo'ladi.
+     */
+    private const API_TRIES = 2;
+
     public function __construct(array $config)
     {
         $this->http         = new GrossOsagoClient($config['cookie_file'] ?? null);
@@ -118,7 +124,7 @@ class GrossOsago
         $vehicle = $this->call('vehicle',
             fn() => $this->http->getVehicle($seria, $number, $govNumber),
             $sessionDir,
-            10,
+            self::API_TRIES,
             $this->cacheKey('gross_vehicle', $seria, $number, $govNumber)
         );
         if (!$vehicle) throw new RuntimeException("Vehicle ma'lumoti olinmadi");
@@ -306,7 +312,7 @@ class GrossOsago
      * chunki bu haqiqiy API xatosi emas va ariza yuborishni to'sib
      * qo'ymasligi kerak.
      */
-    private function call(string $label, callable $fn, string $sessionDir, int $tries = 10, ?string $cacheKey = null, ?callable $isAcceptable = null): ?array
+    private function call(string $label, callable $fn, string $sessionDir, int $tries = self::API_TRIES, ?string $cacheKey = null, ?callable $isAcceptable = null): ?array
     {
         if ($cacheKey !== null) {
             $cached = Yii::$app->cache->get($cacheKey);
@@ -445,7 +451,7 @@ class GrossOsago
         $inn = $vehicleResult['inn'] ?? null;
         if (!$inn) throw new RuntimeException("Vehicle javobida INN topilmadi");
 
-        $resp = $this->call('company', fn() => $this->http->getCompanyByInn($inn), $sessionDir, 10, $this->cacheKey('gross_company', $inn));
+        $resp = $this->call('company', fn() => $this->http->getCompanyByInn($inn), $sessionDir, self::API_TRIES, $this->cacheKey('gross_company', $inn));
         if (!$resp) throw new RuntimeException("Tashkilot ma'lumoti olinmadi");
 
         $company = $resp['result'] ?? [];
@@ -472,7 +478,7 @@ class GrossOsago
 
         $ownerResp = $this->call('owner', fn() => $this->http->getOwner(
             $passport, $pinfl, $this->senderPinfl, (string) round(microtime(true) * 1000)
-        ), $sessionDir, 10, $this->cacheKey('gross_owner', $passport, $pinfl));
+        ), $sessionDir, self::API_TRIES, $this->cacheKey('gross_owner', $passport, $pinfl));
         if (!$ownerResp) throw new RuntimeException("Owner ma'lumoti olinmadi");
 
         $data = $ownerResp['result'] ?? [];
@@ -482,7 +488,7 @@ class GrossOsago
         $this->call('pensioner',
             fn() => $this->http->getIsPensioner($num, $series, $pinfl),
             $sessionDir,
-            10,
+            self::API_TRIES,
             $this->cacheKey('gross_pensioner', $num, $series, $pinfl)
         );
 
@@ -503,6 +509,7 @@ class GrossOsago
                 "district_id"          => $data['districtId']     ?? 1011,
                 "address"              => $data['address']        ?? null,
                 "is_data_loaded"       => true,
+                "is_loaded_from_server" => true,
             ],
             "organization" => ["inn" => null, "name" => null, "address" => null, "is_data_loaded" => false],
         ];
@@ -524,7 +531,7 @@ class GrossOsago
 
             $passportResp = $this->call("passport-{$n}", fn() => $this->http->getPassportByBirthDate(
                 $doc, $input['birth_date'], $this->senderPinfl, (string) round(microtime(true) * 1000)
-            ), $sessionDir, 10, $this->cacheKey('gross_passport', $doc, $input['birth_date']));
+            ), $sessionDir, self::API_TRIES, $this->cacheKey('gross_passport', $doc, $input['birth_date']));
             if (!$passportResp) throw new RuntimeException("#{$n} haydovchi passport olinmadi");
 
             $passport = $passportResp['result'] ?? [];
@@ -536,7 +543,7 @@ class GrossOsago
                     $doc, $pinfl, $this->senderPinfl, (string) round(microtime(true) * 1000)
                 ),
                 $sessionDir,
-                10,
+                self::API_TRIES,
                 $this->cacheKey('gross_driver_summary', $doc, $pinfl),
                 fn(array $data) => !empty($data['result']['DriverInfo']) && !empty($data['result']['DriverPersonInfo'])
             );
@@ -569,6 +576,10 @@ class GrossOsago
                 "passport_given_place" => $active['docgiveplace'] ?? null,
                 "passport_given_date"  => $active['datebegin']    ?? null,
                 "relative_type"        => (int) ($input['relative_type'] ?? 0),
+                "address"              => $passport['address'] ?? null,
+                "is_license_info_loaded"     => true,
+                "is_loaded_from_server"      => true,
+                "is_person_api_not_working"  => false,
                 "uniqid"               => (string) round(microtime(true) * 1000),
             ];
         }
@@ -585,7 +596,7 @@ class GrossOsago
         $resp = $this->call('coefficient',
             fn() => $this->http->getDriverCoefficient($pinfl),
             $sessionDir,
-            10,
+            self::API_TRIES,
             $this->cacheKey('gross_coefficient', $pinfl)
         );
         return (float) ($resp['result']['coefficient'] ?? 1);
@@ -612,8 +623,12 @@ class GrossOsago
             default => date('Y-m-d', strtotime($startDate . ' +1 year -1 day')),
         };
 
-        $applicant = array_merge($ownerSection, ['phone' => $phone]);
-        if ($isOrg) $applicant['citizenship_id'] = null;
+        // Sayt applicant'ga telefonni " 97 910 05 53" ko'rinishida, citizenship_id'ni (jismoniy shaxs uchun ham) null yuboradi.
+        $applicant = array_merge($ownerSection, [
+            'phone'          => GrossOsagoClient::formatPhoneLikeSite($phone),
+            'citizenship_id' => null,
+        ]);
+        if (!$isOrg) $applicant['person']['is_address_loaded'] = true;
 
         return [
             "kbm"                => $kbm,
