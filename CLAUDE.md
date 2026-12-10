@@ -218,6 +218,15 @@ yiqilsa yangi taklif yuborilmaydi — `onJobFailed()` (avto-navbatdagi ariza `MA
 FAILED). Barcha holat o'tishlari (JobRetry ham, OsagoDeferral ham) atomik `updateAll(..., ['status' => eski])`.
 Taklif yuborib bo'lmasa — avvalgi xatti-harakat ("kuting" yoki `userFailureMessage()`).
 
+**Avto-navbat**: `php yii health/check` oxirida `OsagoDeferralService::expireStale()` (javobsiz taklif
+24 soatda EXPIRED; 7 kun kutgan ACCEPTED → FAILED + xabar; 2 soatdan ortiq PROCESSING → qayta kutishga)
+va `dispatchReady()` — GAI + IIB + joriy sug'urta kompaniyasi `SystemHealthState::STATUS_OK` bo'lsa
+(va polisa bo'limi yoqilgan bo'lsa) ACCEPTED arizalarni `DISPATCH_BATCH` (5) tadan, oralarida 60 s bilan
+navbatga qo'yadi; navbatda 5 ta bo'lsa yangisi qo'yilmaydi. Flag: `console/config/params.php` →
+`'osago' => ['autoDispatchDeferred' => true]` (konsol `backend/config/params.php`ni o'qimaydi!).
+Holat "noma'lum" bo'lsa (arizalar ham, faol test ham yo'q) avto-navbat ishlamaydi — shuning uchun
+`health.probe` test ma'lumotlarini sozlash kerak.
+
 **To'lov tekshiruvi** (`php yii police-check/<provayder>`) mantig'i
 `backend/component/insurance/PolicePaymentChecker.php`da: status=0 polislarni tekshiradi, to'langanini
 faollashtiradi (PDF → foydalanuvchiga va buyurtmalar kanaliga, foydalanuvchi/referal bonusi). Har bir

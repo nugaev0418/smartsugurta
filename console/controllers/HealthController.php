@@ -3,6 +3,7 @@
 namespace console\controllers;
 
 use backend\component\health\HealthProbe;
+use backend\component\insurance\OsagoDeferralService;
 use backend\component\health\SystemHealthService;
 use common\models\SystemHealthState;
 use Yii;
@@ -13,7 +14,9 @@ use yii\helpers\Console;
 /**
  * Tashqi tizimlar (GAI, IIB, Gross, Uzbekinvest) holati monitoringi.
  *
- *   php yii health/check    — faol tekshiruv + passiv (gross_api_log) baholash + holatni yangilash
+ *   php yii health/check    — faol tekshiruv + passiv (gross_api_log) baholash + holatni yangilash,
+ *                             so'ng kechiktirilgan arizalar: eskirganlarni yopish va tizim tiklangan
+ *                             bo'lsa avto-navbatga qo'yish (params['osago']['autoDispatchDeferred'])
  *   php yii health/status   — joriy holatni ko'rsatish (hech narsa o'zgartirmaydi)
  *
  * `health/check` har 5 daqiqada `deploy/systemd/health-check.timer` orqali ishga tushiriladi.
@@ -47,6 +50,17 @@ class HealthController extends Controller
 
             $this->printStates($health->evaluate());
             $health->cleanup();
+
+            // Kechiktirilgan arizalar — holat yangilangandan keyin. Xatosi monitoringni to'xtatmasin.
+            try {
+                $deferrals = new OsagoDeferralService();
+                foreach (array_merge($deferrals->expireStale(), $deferrals->dispatchReady()) as $line) {
+                    $this->stdout('[' . date('Y-m-d H:i:s') . "] ariza {$line}\n");
+                }
+            } catch (\Throwable $e) {
+                Yii::error('health/check (kechiktirilgan arizalar): ' . $e->getMessage(), 'deferral');
+                $this->stderr('Kechiktirilgan arizalar XATO: ' . $e->getMessage() . "\n", Console::FG_RED);
+            }
 
             return ExitCode::OK;
         } catch (\Throwable $e) {

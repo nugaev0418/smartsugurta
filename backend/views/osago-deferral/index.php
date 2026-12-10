@@ -54,6 +54,15 @@ $accepted = (int)($counts[OsagoDeferral::STATUS_ACCEPTED] ?? 0);
         </div>
     </div>
 
+    <div class="text-muted small mb-2">
+        "Kutmoqda" arizalarni <code>php yii health/check</code> (har 5 daqiqada) GAI, IIB va joriy sug'urta kompaniyasi
+        "yaxshi" holatga o'tganda avtomatik navbatga qo'yadi — bir vaqtda ko'pi bilan
+        <?= \backend\component\insurance\OsagoDeferralService::DISPATCH_BATCH ?> ta, oralarida 1 daqiqa
+        (o'chirish: <code>console/config/params-local.php</code> → <code>'osago' => ['autoDispatchDeferred' => false]</code>).
+        Javobsiz taklif <?= \backend\component\insurance\OsagoDeferralService::OFFER_TTL_HOURS ?> soatda,
+        <?= \backend\component\insurance\OsagoDeferralService::ACCEPTED_TTL_DAYS ?> kun yaratilmagan ariza esa yopiladi.
+    </div>
+
     <?= GridView::widget([
         'dataProvider' => $dataProvider,
         'columns' => [

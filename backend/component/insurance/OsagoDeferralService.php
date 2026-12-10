@@ -7,6 +7,7 @@ use common\models\Botuser;
 use common\models\OsagoDeferral;
 use common\models\Police;
 use common\models\Setting;
+use common\models\SystemHealthState;
 use common\models\Text;
 use Yii;
 
@@ -242,6 +243,127 @@ class OsagoDeferralService
         if ($claimed > 0 && $final) {
             $this->notify((int)$deferral->chat_id, 'osago_defer_failed');
         }
+    }
+
+    /** Bir health/check chaqiruvida navbatga qo'yiladigan eng ko'p ariza (va bir vaqtda navbatdagilar chegarasi). */
+    public const DISPATCH_BATCH = 5;
+    /** Navbatga qo'yilgan arizalar orasidagi kechikish (provayderni yuklamaslik uchun). */
+    public const DISPATCH_SPACING_SECONDS = 60;
+    /** Javob berilmagan taklif shundan keyin EXPIRED. */
+    public const OFFER_TTL_HOURS = 24;
+    /** Rozi bo'lgan ariza shuncha kun ichida yaratilmasa — FAILED (foydalanuvchiga xabar). */
+    public const ACCEPTED_TTL_DAYS = 7;
+    /** PROCESSING holatida shundan uzoq qolsa (worker o'lgan) — qayta kutishga qaytariladi. */
+    public const PROCESSING_STALE_HOURS = 2;
+
+    /**
+     * Tizim tiklangan bo'lsa kutayotgan arizalarni avtomatik navbatga qo'yadi (`php yii health/check` chaqiradi).
+     * Shartlar: `params['osago']['autoDispatchDeferred']`, polisa bo'limi yoqilgan, GAI + IIB + joriy
+     * sug'urta kompaniyasi SystemHealthState::STATUS_OK, navbatda DISPATCH_BATCH dan kam ariza.
+     *
+     * @return string[] har bir qadam natijasi (log uchun)
+     */
+    public function dispatchReady(): array
+    {
+        if (!(Yii::$app->params['osago']['autoDispatchDeferred'] ?? false)) {
+            return [];
+        }
+
+        $waiting = (int)OsagoDeferral::find()->where(['status' => OsagoDeferral::STATUS_ACCEPTED])->count();
+        if ($waiting === 0) {
+            return [];
+        }
+
+        if (!Setting::getPoliceStatus()) {
+            return ["{$waiting} ta ariza kutmoqda — polisa bo'limi texnik ishlarda, navbatga qo'yilmadi."];
+        }
+
+        $provider = $this->currentProvider();
+        $components = [
+            SystemHealthState::COMPONENT_GAI,
+            SystemHealthState::COMPONENT_IIB,
+            $provider === Police::PROVIDER_UZBEKINVEST ? SystemHealthState::COMPONENT_UZBEKINVEST : SystemHealthState::COMPONENT_GROSS,
+        ];
+        if (!SystemHealthState::isHealthy($components)) {
+            return ["{$waiting} ta ariza kutmoqda — tizim hali tiklanmagan (" . implode(', ', $components) . ')'];
+        }
+
+        $inFlight = (int)OsagoDeferral::find()->where(['status' => OsagoDeferral::STATUS_PROCESSING])->count();
+        $slots = self::DISPATCH_BATCH - $inFlight;
+        if ($slots <= 0) {
+            return ["{$waiting} ta ariza kutmoqda — navbatda allaqachon {$inFlight} ta ishlanmoqda."];
+        }
+
+        $ids = OsagoDeferral::find()
+            ->select('id')
+            ->where(['status' => OsagoDeferral::STATUS_ACCEPTED])
+            ->orderBy(['id' => SORT_ASC])
+            ->limit($slots)
+            ->column();
+
+        $results = [];
+        foreach (array_values($ids) as $i => $id) {
+            $results[] = $this->dispatch((int)$id, $provider, $i * self::DISPATCH_SPACING_SECONDS);
+        }
+
+        LogChannel::send("🟢 Tizim tiklangan: " . count($ids) . " ta kechiktirilgan ariza "
+            . (Police::getProviderList()[$provider] ?? $provider) . " navbatiga qo'yildi (jami kutayotgan: {$waiting}).\n"
+            . implode("\n", $results));
+
+        return $results;
+    }
+
+    /**
+     * Eskirgan arizalarni yopadi: javobsiz taklif → EXPIRED; juda uzoq kutgan → FAILED (+ xabar);
+     * PROCESSING'da qolib ketgan → qayta kutishga (attempts++), MAX_ATTEMPTS bo'lsa FAILED.
+     *
+     * @return string[]
+     */
+    public function expireStale(): array
+    {
+        $results = [];
+        $now = time();
+
+        $expired = OsagoDeferral::updateAll(
+            ['status' => OsagoDeferral::STATUS_EXPIRED],
+            ['and',
+                ['status' => OsagoDeferral::STATUS_OFFERED],
+                ['<', 'created_at', date('Y-m-d H:i:s', $now - self::OFFER_TTL_HOURS * 3600)],
+            ]
+        );
+        if ($expired) {
+            $results[] = "{$expired} ta javobsiz taklif yopildi (EXPIRED).";
+        }
+
+        $tooOld = OsagoDeferral::find()
+            ->where(['status' => OsagoDeferral::STATUS_ACCEPTED])
+            ->andWhere(['<', 'COALESCE(answered_at, created_at)', date('Y-m-d H:i:s', $now - self::ACCEPTED_TTL_DAYS * 86400)])
+            ->all();
+        foreach ($tooOld as $deferral) {
+            $claimed = OsagoDeferral::updateAll(
+                ['status' => OsagoDeferral::STATUS_FAILED, 'done_at' => date('Y-m-d H:i:s'), 'last_error' => 'Kutish muddati tugadi (' . self::ACCEPTED_TTL_DAYS . ' kun)'],
+                ['id' => $deferral->id, 'status' => OsagoDeferral::STATUS_ACCEPTED]
+            );
+            if ($claimed) {
+                $this->notify((int)$deferral->chat_id, 'osago_defer_failed');
+                $results[] = "#{$deferral->id}: " . self::ACCEPTED_TTL_DAYS . " kundan beri kutgan — FAILED, foydalanuvchiga xabar yuborildi.";
+            }
+        }
+
+        $stale = OsagoDeferral::find()
+            ->where(['status' => OsagoDeferral::STATUS_PROCESSING])
+            ->andWhere(['<', 'processed_at', date('Y-m-d H:i:s', $now - self::PROCESSING_STALE_HOURS * 3600)])
+            ->all();
+        foreach ($stale as $deferral) {
+            $this->onJobFailed((int)$deferral->id, 'Navbatda ' . self::PROCESSING_STALE_HOURS . ' soatdan ortiq qolib ketdi (worker ishlamagan bo\'lishi mumkin)');
+            $results[] = "#{$deferral->id}: navbatda qolib ketgan — qayta kutishga qaytarildi.";
+        }
+
+        if ($results) {
+            LogChannel::send("🧹 Kechiktirilgan arizalar:\n" . implode("\n", $results));
+        }
+
+        return $results;
     }
 
     /** Polis boshlanish sanasi kutish davomida o'tib ketgan bo'lsa — bugunga suriladi. */
