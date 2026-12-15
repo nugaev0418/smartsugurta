@@ -31,9 +31,10 @@ class OsagoSubmissionResult
         return new self('uzbekinvest', null, null, $jobId);
     }
 
-    public static function eai(Police $police, string $paymentLink): self
+    /** EAI akkaunt navbatiga qo'yildi — natija (yoki boshqa provayderga fallback) keyinroq, worker tugagach. */
+    public static function eai(mixed $jobId): self
     {
-        return new self('eai', $police, $paymentLink);
+        return new self('eai', null, null, $jobId);
     }
 
     public static function failed(): self

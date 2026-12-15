@@ -168,11 +168,8 @@ class OsagoRequestBuilder
     }
 
     /**
-     * Toshkent (01/10) davlat raqami — WebAppController::actionSubmit() bu
-     * asosda EAI'ga to'g'ridan-to'g'ri yuboradi. Faqat plastinka prefiksini
-     * tekshiradi; bu tekshiruvni haqiqatan qo'llash-qo'llamaslik
-     * (OsagoSubmissionService::submit()ning $allowDirectEaiForTashkent
-     * parametri) chaqiruvchiga bog'liq.
+     * Toshkent (01/10) davlat raqami — OsagoSubmissionService::shouldUseEai() bu asosda arizani
+     * EAI akkaunt navbatiga yo'naltiradi. Faqat plastinka prefiksini tekshiradi.
      */
     public function isTashkentPlate(string $plateNumber): bool
     {

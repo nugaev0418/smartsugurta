@@ -4,6 +4,7 @@ namespace backend\component\health;
 
 use backend\component\EuroAsiaService;
 use backend\component\KafolatService;
+use backend\eai\EaiOsago;
 use backend\gross\GrossOsago;
 use backend\uzbekinvest\UzbekInvestOsago;
 use common\models\Setting;
@@ -14,6 +15,7 @@ use Yii;
  * Faol (sintetik) tekshiruvlar — haqiqiy ariza bo'lmasa ham holatni bilish uchun. POLIS YARATILMAYDI:
  *  - GAI: test avtomobil bo'yicha lookup (joriy lookup provayderi — EAI yoki Kafolat — orqali, keshsiz);
  *  - IIB: test shaxs (pasport + tug'ilgan sana) bo'yicha lookup;
+ *  - EAI akkaunt: sessiya tekshiruvi (agentSaleSession), faqat Toshkent EAI yoqilgan bo'lsa;
  *  - Gross / Uzbekinvest: sessiya tekshiruvi (sessiya tirik bo'lsa login qilinmaydi), har
  *    `insurerIntervalMinutes` daqiqada bir marta; Uzbekinvest pauzada bo'lsa o'tkazib yuboriladi.
  *
@@ -83,6 +85,11 @@ class HealthProbe
             && !Setting::isUzbekinvestPaused()
             && $this->isDue(S::COMPONENT_UZBEKINVEST, $insurerInterval)) {
             $this->measure(S::COMPONENT_UZBEKINVEST, fn() => UzbekInvestOsago::fromParams('check')->probeSession());
+        }
+
+        // EAI akkaunt sessiyasi faqat Toshkent uchun yoqilgan bo'lsa tekshiriladi (sessiya o'lsa — DOWN, admin xabar oladi).
+        if (Setting::isEaiTashkentEnabled() && $this->isDue(S::COMPONENT_EAI_ACCOUNT, $insurerInterval)) {
+            $this->measure(S::COMPONENT_EAI_ACCOUNT, fn() => EaiOsago::fromParams()->probeSession());
         }
     }
 

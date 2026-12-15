@@ -34,6 +34,7 @@ return [
         'paynetQueue',
         'grossQueue',
         'uzbekInvestQueue',
+        'eaiQueue',
     ],
     'modules' => [
         'sarmin' => [
@@ -66,6 +67,11 @@ return [
         'uzbekInvestQueue' => [
             'class' => \yii\queue\db\Queue::class,
             'channel' => 'uzbekinvest',
+            'mutexTimeout' => 60
+        ],
+        'eaiQueue' => [
+            'class' => \yii\queue\db\Queue::class,
+            'channel' => 'eai',
             'mutexTimeout' => 60
         ],
         'broadcastQueue' => [

@@ -2,43 +2,33 @@
 
 namespace backend\component\insurance;
 
-use backend\component\EuroAsiaService;
 use backend\component\LogChannel;
+use backend\queue\EaiOsagoJob;
 use backend\queue\GrossOsagoJob;
 use backend\queue\UzbekInvestOsagoJob;
 use common\models\Botuser;
 use common\models\Police;
-use common\models\SeasonalInsurance;
+use common\models\EaiSession;
 use common\models\Setting;
 use Yii;
 
 /**
- * Decides whether an OSAGO application goes straight to EuroAsia or through
- * the Gross Insurance queue, and does the corresponding side effect (save a
- * Police record, or push a GrossOsagoJob). Shared by BotController's
- * ConfirmStageHandler and WebAppController::actionSubmit() so the branch
- * and the Police-creation shape are written once.
+ * Arizani provayderning navbatiga qo'yadi: Toshkent (01/10) raqamlari — yoqilgan va EAI sessiyasi faol bo'lsa —
+ * EAI akkaunt navbatiga (eaiQueue; muvaffaqiyatsiz bo'lsa job o'zi admin tanlagan provayderga o'tkazadi),
+ * qolgani Setting::getOsagoProvider() (Gross | Uzbekinvest). Shared by BotController's ConfirmStageHandler
+ * and WebAppController::actionSubmit() so the branch is written once.
  *
- * $allowDirectEaiForTashkent is an explicit parameter, not a value this
- * class reads for itself. Both current callers (BotController's
- * ConfirmStageHandler and WebAppController::actionSubmit()) pass false —
- * all submissions, Tashkent plates included, go through the Gross queue.
- * WebApp used to pass true for a Tashkent-plate direct-EAI path, but that
- * behavior is no longer wanted (see params.php
- * 'osago.enableDirectEaiForTashkent'). The parameter stays explicit rather
- * than being read internally so a future caller can still opt back in
- * independently, once EAI is reliable again.
+ * Eski sinxron "promo-kodli to'g'ridan-to'g'ri EAI" yo'li olib tashlangan.
  */
 class OsagoSubmissionService
 {
     public function __construct(
-        private OsagoRequestBuilder $builder,
-        private EuroAsiaService $euroAsia
+        private OsagoRequestBuilder $builder
     ) {
     }
 
     /**
-     * Arizani berilgan provayderning navbatiga qo'yadi (Gross yoki Uzbekinvest) va job id qaytaradi.
+     * Arizani berilgan provayderning navbatiga qo'yadi (EAI, Gross yoki Uzbekinvest) va job id qaytaradi.
      * submit() (tanlangan provayder) va JobRetryService (admin qayta urinishda provayderni o'zi
      * tanlaydi) ikkalasi ham shu yerdan foydalanadi.
      *
@@ -49,7 +39,15 @@ class OsagoSubmissionService
     {
         $eaiPayload = $this->builder->buildEaiPayload($data);
 
-        if ($provider === Police::PROVIDER_UZBEKINVEST) {
+        if ($provider === Police::PROVIDER_EAI) {
+            $queue = Yii::$app->eaiQueue;
+            $job = new EaiOsagoJob([
+                'policyDataEAI' => $eaiPayload,
+                'chat_id' => $botuser->chat_id,
+                'applicationData' => (array)$data,
+                'deferral_id' => $deferralId,
+            ]);
+        } elseif ($provider === Police::PROVIDER_UZBEKINVEST) {
             $queue = Yii::$app->uzbekInvestQueue;
             $job = new UzbekInvestOsagoJob([
                 'policyData' => $this->builder->buildUzbekinvestPayload($data),
@@ -72,51 +70,31 @@ class OsagoSubmissionService
         return $delaySeconds > 0 ? $queue->delay($delaySeconds)->push($job) : $queue->push($job);
     }
 
-    public function submit(OsagoApplicationData $data, Botuser $botuser, bool $allowDirectEaiForTashkent): OsagoSubmissionResult
+    public function submit(OsagoApplicationData $data, Botuser $botuser): OsagoSubmissionResult
     {
-        $eaiPayload = $this->builder->buildEaiPayload($data);
-
-        if (!$allowDirectEaiForTashkent || !$this->builder->isTashkentPlate($data->plateNumber)) {
-            // Provayder admin paneldan tanlanadi (Setting::getOsagoProvider(), standart Gross).
-            $provider = Setting::getOsagoProvider();
-            if ($provider === Police::PROVIDER_UZBEKINVEST && Setting::isUzbekinvestPaused()) {
-                // Pauzada bot Uzbekinvest'ga kirmaydi: ariza yo'qolmasligi uchun Gross'ga yo'naltiriladi.
-                $provider = Police::PROVIDER_GROSS;
-                LogChannel::send("⏸ Uzbekinvest pauzada: ariza Gross'ga yo'naltirildi (chat {$botuser->chat_id}, {$data->plateNumber}).");
-            }
-            $jobId = $this->queueForProvider($data, $botuser, $provider);
-
-            return $provider === Police::PROVIDER_UZBEKINVEST
-                ? OsagoSubmissionResult::uzbekinvest($jobId)
-                : OsagoSubmissionResult::gross($jobId);
+        if ($this->shouldUseEai($data)) {
+            return OsagoSubmissionResult::eai($this->queueForProvider($data, $botuser, Police::PROVIDER_EAI));
         }
 
-        $dto = $this->euroAsia->createOsagoDTO($eaiPayload);
-        if (!$dto->success) {
-            return OsagoSubmissionResult::failed();
+        // Provayder admin paneldan tanlanadi (Setting::getOsagoProvider(), standart Gross).
+        $provider = Setting::getOsagoProvider();
+        if ($provider === Police::PROVIDER_UZBEKINVEST && Setting::isUzbekinvestPaused()) {
+            // Pauzada bot Uzbekinvest'ga kirmaydi: ariza yo'qolmasligi uchun Gross'ga yo'naltiriladi.
+            $provider = Police::PROVIDER_GROSS;
+            LogChannel::send("⏸ Uzbekinvest pauzada: ariza Gross'ga yo'naltirildi (chat {$botuser->chat_id}, {$data->plateNumber}).");
         }
+        $jobId = $this->queueForProvider($data, $botuser, $provider);
 
-        $seasonModel = SeasonalInsurance::find()->where(['seasonId' => $data->seasonalInsuranceId])->one();
+        return $provider === Police::PROVIDER_UZBEKINVEST
+            ? OsagoSubmissionResult::uzbekinvest($jobId)
+            : OsagoSubmissionResult::gross($jobId);
+    }
 
-        $police = new Police();
-        $police->policeId = $dto->policyId;
-        $police->user_id = $botuser->id;
-        $police->startAt = substr($data->startAtIso, 0, 10);
-        $police->paymentLink = $dto->paymentLink;
-        $police->paymentId = $dto->paymentId;
-        $police->gateway = $data->gateway;
-        $police->amount = 0;
-        $police->driverRestriction = $data->driverRestriction ? 1 : 0;
-        $police->season_id = $seasonModel->id ?? null;
-        $police->provider_id = Police::PROVIDER_EAI;
-        $police->save(false);
-
-        try {
-            (new InsuranceRecordPersister())->persist($police, (array)$data);
-        } catch (\Throwable $persistError) {
-            Yii::error("InsuranceRecordPersister xato (police #{$police->id}): " . $persistError->getMessage());
-        }
-
-        return OsagoSubmissionResult::eai($police, $dto->paymentLink);
+    /** Toshkent (01/10) raqami + admin yoqqan + EAI sessiyasi faol. Sessiya o'lik bo'lsa eski yo'l (arizalar to'xtamasin). */
+    public function shouldUseEai(OsagoApplicationData $data): bool
+    {
+        return $this->builder->isTashkentPlate($data->plateNumber)
+            && Setting::isEaiTashkentEnabled()
+            && EaiSession::isActive();
     }
 }

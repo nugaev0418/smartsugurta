@@ -18,6 +18,7 @@ return [
         'paynetQueue',
         'grossQueue',
         'uzbekInvestQueue',
+        'eaiQueue',
         'broadcastQueue',
         'erspQueue',
     ],
@@ -56,6 +57,12 @@ return [
         'uzbekInvestQueue' => [
             'class' => \yii\queue\db\Queue::class,
             'channel' => 'uzbekinvest',
+            // grossQueue'dagi kabi: uzilgan ish haqida adminga xabar, qayta bajarilmaydi.
+            'as interruptionNotifier' => \backend\queue\QueueInterruptionNotifier::class,
+        ],
+        'eaiQueue' => [
+            'class' => \yii\queue\db\Queue::class,
+            'channel' => 'eai',
             // grossQueue'dagi kabi: uzilgan ish haqida adminga xabar, qayta bajarilmaydi.
             'as interruptionNotifier' => \backend\queue\QueueInterruptionNotifier::class,
         ],

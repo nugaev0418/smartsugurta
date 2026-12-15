@@ -630,28 +630,14 @@ class WebAppController extends Controller
         $data->drivers = $drivers;
 
         try {
-            // false: all submissions, Tashkent plates included, go through the Gross
-            // queue — the Mini App used to take a direct-EAI path for Tashkent plates,
-            // but that's no longer wanted; now it matches the bot's own behavior.
-            $result = Yii::createObject(OsagoSubmissionService::class)->submit($data, $botuser, false);
+            $result = Yii::createObject(OsagoSubmissionService::class)->submit($data, $botuser);
 
-            // 'uzbekinvest' ham navbatga qo'yilgan holat: frontend uchun 'gross' bilan bir xil javob.
-            if (in_array($result->mode, ['gross', 'uzbekinvest'], true)) {
+            // 'uzbekinvest' va 'eai' ham navbatga qo'yilgan holat: frontend uchun 'gross' bilan bir xil javob.
+            if (in_array($result->mode, ['gross', 'uzbekinvest', 'eai'], true)) {
                 return [
                     'success' => true,
                     'mode' => 'gross',
                     'message' => $this->msg('submitted_gross', $lang),
-                ];
-            }
-
-            if ($result->mode === 'eai') {
-                $this->notifyUser($botuser, $result->police, $result->paymentLink);
-
-                return [
-                    'success' => true,
-                    'mode' => 'eai',
-                    'message' => $this->msg('submitted_eai', $lang),
-                    'policeId' => $result->police->id,
                 ];
             }
 

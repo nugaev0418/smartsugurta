@@ -19,6 +19,7 @@ class SystemHealthState extends \yii\db\ActiveRecord
     public const COMPONENT_IIB = 'iib';
     public const COMPONENT_GROSS = 'gross';
     public const COMPONENT_UZBEKINVEST = 'uzbekinvest';
+    public const COMPONENT_EAI_ACCOUNT = 'eai_account';
 
     public const STATUS_UNKNOWN = 0;
     public const STATUS_OK = 1;
@@ -38,6 +39,7 @@ class SystemHealthState extends \yii\db\ActiveRecord
             self::COMPONENT_IIB => 'IIB (shaxs/pasport ma\'lumotlari)',
             self::COMPONENT_GROSS => 'Gross Insurance',
             self::COMPONENT_UZBEKINVEST => 'Uzbekinvest',
+            self::COMPONENT_EAI_ACCOUNT => 'EAI akkaunt sessiyasi',
         ];
     }
 

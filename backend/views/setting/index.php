@@ -146,6 +146,14 @@ $this->params['breadcrumbs'][] = $this->title;
                     </div>
                 </div>
 
+                <div class="row g-3 mb-4">
+                    <div class="col-12">
+                        <?= Html::activeCheckbox($model, 'eai_tashkent_enabled', ['class' => 'form-check-input', 'value' => 1, 'uncheck' => 0, 'label' => false, 'id' => 'eai_tashkent_enabled']) ?>
+                        <label class="form-check-label ms-2" for="eai_tashkent_enabled"><?= Html::encode($model->getAttributeLabel('eai_tashkent_enabled')) ?></label>
+                        <div class="form-text">Toshkent (01/10) raqamlari EAI akkauntida yaratiladi; muvaffaqiyatsiz bo'lsa yuqoridagi provayderga o'tadi. Sessiya faol bo'lishi shart: <?= Html::a('EAI akkaunt', ['/eai-account/index']) ?>.</div>
+                    </div>
+                </div>
+
                 <h4 class="mb-3 text-secondary">Foiz sozlamalari</h4>
 
                 <div class="row g-3">

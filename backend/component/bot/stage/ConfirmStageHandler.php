@@ -149,17 +149,8 @@ class ConfirmStageHandler implements BotStageInterface
         $botuser = Botuser::findOne(['chat_id' => $ctx->chat_id]);
         $data = OsagoApplicationData::fromBotState($ctx);
 
-        // See params.php 'osago.enableDirectEaiForTashkent' — off by default,
-        // since the bot never took this path before this refactor (the
-        // original code always queued to Gross regardless of plate prefix).
-        $allowDirectEai = (bool)(Yii::$app->params['osago']['enableDirectEaiForTashkent'] ?? false);
-
-        if ($allowDirectEai && $this->requestBuilder->isTashkentPlate($data->plateNumber)) {
-            $ctx->sendMessageAdmin('Toshkent Avtomobili');
-        }
-
         try {
-            $result = $this->submissionService->submit($data, $botuser, $allowDirectEai);
+            $result = $this->submissionService->submit($data, $botuser);
         } catch (\Throwable $e) {
             // Aks holda istisno jim yutilib ketadi: foydalanuvchi ham, log kanali ham hech narsa ko'rmaydi.
             Yii::error('OsagoSubmissionService::submit xato: ' . $e->getMessage() . "\n" . $e->getTraceAsString());
@@ -171,12 +162,9 @@ class ConfirmStageHandler implements BotStageInterface
         switch ($result->mode) {
             case 'gross':
             case 'uzbekinvest':
+            case 'eai':
                 $ctx->sendMessageAdmin(json_encode($result->grossJobId, JSON_PRETTY_PRINT));
                 $this->mainMenu->show($ctx, ['text' => $ctx->getMText("Your application has been accepted and we will insure you within 3 minutes!")]);
-                break;
-            case 'eai':
-                $text = sprintf($ctx->getMText('Your insurance is ready'), $result->police->id, $result->paymentLink);
-                $this->mainMenu->show($ctx, ['text' => $text]);
                 break;
             default:
                 $ctx->sendMessage('Nimadir xato boldi');

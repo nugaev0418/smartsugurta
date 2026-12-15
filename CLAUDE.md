@@ -124,14 +124,12 @@ yoki Gross navbatiga qo'yish qarori + `Police` yozuvini saqlash). WebApp o'zinin
 (bosqichma-bosqich `actionInit` → `actionVehicle` → `actionOwner` → `actionDriver` → `actionCalculate` →
 `actionSubmit` endpointlar, `Pages::` FSM'siz — har so'rovda kerakli ma'lumot to'liq yuboriladi).
 
-**Muhim**: `OsagoSubmissionService::submit()` Toshkent (`01`/`10`) davlat raqamlarini EAI'ga to'g'ridan-
-to'g'ri yuborish-yubormaslikni CHAQIRUVCHIDAN oladi (`$allowDirectEaiForTashkent` parametri, ichki flag
-emas) — hozir **ikkala chaqiruvchi ham har doim `false` beradi**: `ConfirmStageHandler`
-`Yii::$app->params['osago']['enableDirectEaiForTashkent']`ni o'qiydi (`backend/config/params.php`da,
-standart `false`), `WebAppController::actionSubmit()` esa endi `false`ni to'g'ridan-to'g'ri beradi (ilgari
-har doim `true` bergan, ya'ni Toshkent raqamlarini to'g'ridan-to'g'ri EAI'ga yuborgan — bu endi kerak
-emas deb qaror qilindi, EAI muammolari tufayli). Demak amaliyotda barcha polisalar — Toshkent ham —
-Gross navbatiga boradi; ikkalasi ham buni bir xil `isTashkentPlate()` tekshiruvi orqali amalga oshiradi.
+**Muhim**: `OsagoSubmissionService::submit($data, $botuser)` (bot `ConfirmStageHandler` va `WebAppController::actionSubmit()`
+ikkalasi chaqiradi) arizani navbatga qo'yadi: Toshkent (`01`/`10`) raqami + `Setting::isEaiTashkentEnabled()` +
+`EaiSession::isActive()` bo'lsa **EAI akkaunt navbati**ga (`eaiQueue`, quyida), aks holda `Setting::getOsagoProvider()`
+(Gross | Uzbekinvest). Eski sinxron "promo-kodli to'g'ridan-to'g'ri EAI" yo'li (`$allowDirectEaiForTashkent`,
+`params['osago']['enableDirectEaiForTashkent']`, `"promocode"=>"LUQCK"`) olib tashlangan — qaytarmang.
+Mode'lar: `gross`/`uzbekinvest`/`eai` — uchalasi ham navbatga qo'yilgan holat (natija keyinroq, worker tugagach).
 
 Root darajadagi `web-app/` papka — bu Mini App'ning Claude Design orqali chizilgan maketi
 (`Avtosugurta MiniApp.dc.html` + `support.js`), ishlab turgan kod emas.
@@ -186,7 +184,7 @@ Kafolat) va polisa yaratish (`getOsagoProvider()`: Gross | Uzbekinvest).
 
 ### Queue'lar (yii2-queue, DB drayver)
 
-To'rtta alohida DB-navbat kanali bor, har biri `console/config/main.php` va `backend/config/main.php` da
+Alohida DB-navbat kanallari bor, har biri `console/config/main.php` va `backend/config/main.php` da
 komponent sifatida e'lon qilingan va `bootstrap`da ishga tushiriladi:
 
 - `paynetQueue` → `backend/queue/PaynetQueue.php` — Paynet orqali to'lovni amalga oshiradi.
@@ -201,6 +199,18 @@ komponent sifatida e'lon qilingan va `bootstrap`da ishga tushiriladi:
   faol sessiyaga ruxsat beradi, shuning uchun worker, cron va login-test bitta umumiy sessiyadan foydalanadi
   (`UzbekInvestOsago::sharedStorageDir()`), brauzerdan ishlash uchun esa admin panel → Bot sozlamalari →
   "Uzbekinvest pauza" (pauzada bot kirmaydi, yangi arizalar Gross'ga yo'naladi, vaqt tugagach o'zi tugaydi).
+- `eaiQueue` → `backend/queue/EaiOsagoJob.php` — **EAI akkaunt-sessiyasi** (eai.uz, Granite) orqali polisa yaratadi,
+  faqat Toshkent raqamlari. Klient `backend/eai/EaiClient.php` + fasad `EaiOsago.php` (API tavsifi:
+  `docs/EAI_SESSION_API.md`: login = `sendEmailCode` + Next.js server action `POST /oz/login`, polisa =
+  `createOsagoV2` @ `/api/granite/payment` promo-kodsiz, holat = `policyByIdV2`). Sessiya cookie'lari DB'da
+  (`eai_session`, bitta qator, `common/models/EaiSession.php`) — admin panel → "EAI akkaunt" (`EaiAccountController`)
+  da email + emailga kelgan kod kiritiladi; kodni odam kiritgani uchun sessiya o'lsa avtomatik qayta login YO'Q.
+  Yoqish kaliti: `setting.eai_tashkent_enabled` (Bot sozlamalari). **Fallback**: EAI'da polisa yaratilmagan bo'lsa
+  (sessiya tugagan yoki urinishlar tugagan) job arizani darhol `Setting::getOsagoProvider()` provayderiga
+  (pauzada Gross) o'tkazadi; polisa yaratilgandan keyin hech qachon (dublikat). Buyruq `php yii eai-queue/listen`,
+  faqat BITTA worker (`deploy/systemd/eai-queue.service`). To'lov tekshiruvi — mavjud `police-check/eai`.
+  Health komponenti `eai_account` (`probeSession()`, faqat funksiya yoqilgan bo'lsa). `next-action` id sayt
+  deploy'ida o'zgaradi — klient uni login sahifasi chunk'laridan topadi, bo'lmasa admin panelda qo'lda kiritiladi.
 - `broadcastQueue` → `backend/queue/BroadcastSendJob.php` / `BroadcastDeleteJob.php` — botdan ommaviy
   xabar yuborish/o'chirish.
 - `erspQueue` → `backend/queue/ErspLookupJob.php` — "Mening avtolarim" bo'limidagi "✅ Tekshirish"

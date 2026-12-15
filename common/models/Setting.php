@@ -15,6 +15,7 @@ namespace common\models;
  * @property int $osago_provider
  * @property int $lookup_provider
  * @property string|null $uzbekinvest_pause_until
+ * @property int $eai_tashkent_enabled
  */
 class Setting extends \yii\db\ActiveRecord
 {
@@ -35,7 +36,7 @@ class Setting extends \yii\db\ActiveRecord
     public function rules(): array
     {
         return [
-            [['bot_status', 'police_status', 'payment_status', 'my_vehicles_status', 'admin_online'], 'in', 'range' => [0, 1]],
+            [['bot_status', 'police_status', 'payment_status', 'my_vehicles_status', 'admin_online', 'eai_tashkent_enabled'], 'in', 'range' => [0, 1]],
             [['user_percent', 'tashkent_user_percent', 'referral_percent'], 'integer', 'min' => 0, 'max' => 100],
             ['osago_provider', 'in', 'range' => [Police::PROVIDER_GROSS, Police::PROVIDER_UZBEKINVEST]],
             ['lookup_provider', 'in', 'range' => [self::LOOKUP_EAI, self::LOOKUP_KAFOLAT]],
@@ -57,6 +58,7 @@ class Setting extends \yii\db\ActiveRecord
             'lookup_provider'       => 'Ma\'lumotlarni tekshirish va narx hisoblash provayderi',
             'admin_online'          => 'Admin online',
             'pause_minutes'         => 'Uzbekinvest pauza',
+            'eai_tashkent_enabled'  => "Toshkent raqamlari EAI orqali (akkaunt sessiyasi)",
         ];
     }
 
@@ -110,6 +112,19 @@ class Setting extends \yii\db\ActiveRecord
         }
 
         return static::find()->select('uzbekinvest_pause_until')->scalar() ?: null;
+    }
+
+    /**
+     * Toshkent (01/10) raqamlarini EAI akkaunt-sessiyasi orqali sug'urtalash yoqilganmi.
+     * Doim bazadan o'qiladi (worker uzoq yashaydi); ustun yo'q bo'lsa — o'chiq (eski yo'l).
+     */
+    public static function isEaiTashkentEnabled(): bool
+    {
+        try {
+            return (bool)static::find()->select('eai_tashkent_enabled')->scalar();
+        } catch (\Throwable $e) {
+            return false;
+        }
     }
 
     /** Polisa yaratiladigan provayder (Police::PROVIDER_GROSS yoki PROVIDER_UZBEKINVEST). Standart: Gross. */
