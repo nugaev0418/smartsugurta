@@ -95,19 +95,20 @@ class EaiClient
             throw new \RuntimeException("Login server action id topilmadi. Admin panelda 'Action id'ni qo'lda kiriting.");
         }
 
+        $lastResponse = null;
+        $loginError = null;
         foreach ($candidates as $actionId) {
             $r = $this->postLoginAction($actionId, $deploymentId, $s, $code);
             // Noto'g'ri action id: Next.js 404 / "Failed to find Server Action" qaytaradi — keyingisini sinaymiz.
             if ($r['status'] === 404 || stripos($r['body'], 'Failed to find Server Action') !== false) {
                 continue;
             }
+            $lastResponse = $r;
 
             $this->mergeCookies($r['cookies']);
-            $s->action_id = $actionId;
-            $s->deployment_id = $deploymentId;
-            $s->touchSave();
-
             if ($this->hasSession()) {
+                $s->action_id = $actionId;
+                $s->deployment_id = $deploymentId;
                 $s->status = EaiSession::STATUS_ACTIVE;
                 $s->verified_at = date('Y-m-d H:i:s');
                 $s->last_checked_at = date('Y-m-d H:i:s');
@@ -116,7 +117,20 @@ class EaiClient
 
                 return;
             }
-            throw new \RuntimeException("Kod noto'g'ri yoki muddati o'tgan (EAI sessiya bermadi). " . $this->diagnose($r));
+
+            // Login action kod xatosini {"message":"..."} ko'rinishida qaytaradi — bu haqiqiy javob, to'xtaymiz.
+            // Boshqa action (masalan, theme/fontSize sozlamasi) message bermaydi — keyingi nomzodni sinaymiz.
+            if (preg_match('/"message"\s*:\s*"([^"]+)"/u', $r['body'], $m)) {
+                $loginError = $m[1];
+                break;
+            }
+        }
+
+        if ($loginError !== null) {
+            throw new \RuntimeException("Tasdiqlanmadi: " . $loginError . ' ' . ($lastResponse ? $this->diagnose($lastResponse) : ''));
+        }
+        if ($lastResponse !== null) {
+            throw new \RuntimeException("EAI sessiya bermadi: hech bir action login bo'lib chiqmadi (kod noto'g'ri yoki action id eskirgan). Action id'ni qo'lda kiriting. " . $this->diagnose($lastResponse));
         }
 
         throw new \RuntimeException("Login server action id mos kelmadi (EAI sayti yangilangan bo'lishi mumkin). Action id'ni qo'lda kiriting.");
