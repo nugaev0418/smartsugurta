@@ -26,8 +26,8 @@
 [Unit]
 Description=Smart Sug'urta - Gross Insurance polisa navbati (grossQueue)
 After=network.target mysql.service
-StartLimitIntervalSec=60
-StartLimitBurst=5
+# MySQL qayta ishga tushganda worker yiqilsa, systemd start limitiga yetib taslim bo'lmasin (2026-12 hodisasi).
+StartLimitIntervalSec=0
 
 [Service]
 Type=simple
