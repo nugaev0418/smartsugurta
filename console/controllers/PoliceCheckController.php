@@ -3,6 +3,7 @@
 namespace console\controllers;
 
 use backend\component\insurance\PolicePaymentChecker;
+use common\models\Police;
 use Yii;
 use yii\console\Controller;
 use yii\console\ExitCode;
@@ -36,6 +37,20 @@ class PoliceCheckController extends Controller
     public function actionUzbekinvest(): int
     {
         return $this->runCheck('uzbekinvest', fn(PolicePaymentChecker $c) => $c->checkUzbekinvest());
+    }
+
+    /** `php yii police-check/resend <police.id>` — faol polisni foydalanuvchiga va kanalga qayta yuboradi. */
+    public function actionResend(int $id): int
+    {
+        $police = Police::findOne($id);
+        if ($police === null) {
+            $this->stderr("Polis topilmadi: {$id}\n", Console::FG_RED);
+            return ExitCode::DATAERR;
+        }
+
+        (new PolicePaymentChecker(fn(string $line) => $this->stdout($line . "\n")))->redeliver($police);
+
+        return ExitCode::OK;
     }
 
     private function runCheck(string $provider, callable $check): int

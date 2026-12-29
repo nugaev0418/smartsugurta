@@ -191,9 +191,23 @@ class PolicePaymentChecker
         return $this->grossService;
     }
 
+    /** Faollashgan polisni qayta yuboradi (yuborishda xato bo'lgan holatlar uchun); bonus ikki marta yozilmaydi. */
+    public function redeliver(Police $police): void
+    {
+        if ((int)$police->status !== 1) {
+            $this->log("#{$police->id}: polis faol emas, yuborilmadi");
+            return;
+        }
+
+        $this->deliver($police, (int)$police->provider_id === Police::PROVIDER_EAI
+            ? "https://erp.eai.uz/portfolio/contracts/policy/{$police->policeId}/pdf"
+            : "https://ersp.e-osgo.uz/site/export-to-pdf?id={$police->policeId}");
+    }
+
     /**
-     * Faollashgan polis PDF'ini yuklab, foydalanuvchiga va buyurtmalar kanaliga
-     * yuboradi, bonuslarni yozadi.
+     * Faollashgan polis PDF'ini foydalanuvchiga va buyurtmalar kanaliga yuboradi,
+     * bonuslarni yozadi. PDF serverga yuklanmasa ham (masalan ERSP server IP'sini
+     * bloklagan) polis baribir yetkaziladi — sendPolicy() ga qarang.
      */
     private function deliver(Police $police, string $pdfUrl): void
     {
@@ -205,19 +219,40 @@ class PolicePaymentChecker
 
         $path = $this->download($pdfUrl, (string)$police->policeId);
         if ($path === null) {
-            $this->sendMessage($user->chat_id, "Nimadir xato Operator bilan bog'laning");
             $this->log("#{$police->id}: PDF yuklab bo'lmadi ({$pdfUrl})");
-            return;
         }
 
         $docText = $this->insuranceReadyText($user);
-        $this->sendDocument($user->chat_id, $path, $docText);
+        $sent = $this->sendPolicy($user->chat_id, $path, $pdfUrl, $docText, $this->userLang($user));
 
         $this->addUserBonus($user, $police);
         $this->addReferralBonus($user, $police);
 
-        $this->sendDocument(BotController::ORDER_CHANNEL, $path, $docText);
-        $this->log("#{$police->id}: faollashtirildi, PDF yuborildi");
+        $this->sendPolicy(BotController::ORDER_CHANNEL, $path, $pdfUrl, $docText, $this->userLang($user));
+        $this->log("#{$police->id}: faollashtirildi, {$sent} yuborildi");
+    }
+
+    /**
+     * Fayl serverda bo'lsa — fayl; bo'lmasa Telegram uni havoladan o'zi yuklab ko'radi;
+     * u ham bo'lmasa foydalanuvchiga havola yuboriladi (o'z telefonidan ochadi).
+     *
+     * @return string nima yuborilgani (log uchun)
+     */
+    private function sendPolicy($chatId, ?string $path, string $pdfUrl, string $caption, string $lang): string
+    {
+        if ($path !== null) {
+            $this->sendDocument($chatId, new CURLFile($path), $caption);
+            return 'PDF';
+        }
+
+        if ($this->sendDocument($chatId, $pdfUrl, $caption)) {
+            return 'PDF (havoladan)';
+        }
+
+        $label = $lang === 'ru' ? '📄 Скачать полис (PDF)' : '📄 Polisni yuklab olish (PDF)';
+        $this->sendMessage($chatId, $caption . "\n\n<a href=\"" . htmlspecialchars($pdfUrl) . "\">{$label}</a>");
+
+        return 'havola';
     }
 
     /**
@@ -270,17 +305,22 @@ class PolicePaymentChecker
         }
     }
 
-    private function sendDocument($chatId, string $path, string $caption): void
+    /** @param CURLFile|string $document fayl yoki Telegram o'zi yuklaydigan havola */
+    private function sendDocument($chatId, $document, string $caption): bool
     {
         try {
-            Yii::$app->telegram->sendDocument([
+            $reply = Yii::$app->telegram->sendDocument([
                 'chat_id' => $chatId,
                 'parse_mode' => 'html',
                 'caption' => $caption,
-                'document' => new CURLFile($path),
+                'document' => $document,
             ]);
+
+            return !empty($reply['ok']);
         } catch (\Throwable $e) {
             Yii::error($e->getMessage(), 'police-check');
+
+            return false;
         }
     }
 
