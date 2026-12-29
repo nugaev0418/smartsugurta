@@ -1,5 +1,6 @@
 # environment variables
 /.env
+/.env.docker
 
 # yii console commands
 /yii

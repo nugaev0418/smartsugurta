@@ -1,0 +1,27 @@
+.git
+.idea
+.claude
+**/.idea
+vendor
+uzbek
+web-app
+vagrant
+police.php
+police_result.html
+
+# Parollar va lokal sozlamalar imagega kirmaydi
+.env
+.env.*
+**/*-local.php
+!docker/config/*.php
+
+# Runtime va yaratilgan fayllar
+runtime
+**/runtime
+**/tests/_output
+backend/web/assets/*
+frontend/web/assets/*
+backend/web/policeFiles/*
+backend/gross/*.txt
+backend/gross/captcha.jpg
+backend/gross/responses

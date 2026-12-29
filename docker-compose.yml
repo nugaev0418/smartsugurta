@@ -1,38 +1,103 @@
-version: '3.2'
+name: smartsugurta
+
+# Ishga tushirish: docs/DOCKER.md
+x-app: &app
+  image: smartsugurta-app
+  env_file: .env.docker
+  init: true
+  volumes:
+    # Parollar faqat host'da turadi (fayl yo'q bo'lsa compose xato beradi).
+    - { type: bind, source: ./backend/config/params-local.php, target: /app/backend/config/params-local.php, read_only: true, bind: { create_host_path: false } }
+    - { type: bind, source: ./console/config/params-local.php, target: /app/console/config/params-local.php, read_only: true, bind: { create_host_path: false } }
+    - backend-runtime:/app/backend/runtime
+    - console-runtime:/app/console/runtime
+    - police-files:/app/backend/web/policeFiles
+  depends_on:
+    migrate:
+      condition: service_completed_successfully
+
+# Navbat workerlari: haqiqiy sug'urta/to'lov tizimlariga murojaat qiladi, shuning uchun alohida profil.
+x-worker: &worker
+  <<: *app
+  user: www-data
+  profiles: [workers]
+  restart: unless-stopped
 
 services:
-
-  frontend:
-    build: frontend
-    ports:
-      - 20080:80
+  db:
+    image: mysql:8.0
+    env_file: .env.docker
+    command: --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci --default-time-zone=+05:00
+    restart: unless-stopped
     volumes:
-      # Re-use local composer cache via host-volume
-      - ~/.composer-docker/cache:/root/.composer/cache:delegated
-      # Mount source-code for development
-      - ./:/app
+      - db-data:/var/lib/mysql
+    healthcheck:
+      # TCP orqali: birinchi ishga tushishdagi vaqtinchalik server (faqat socket) "tayyor" sanalmaydi.
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p\"$$MYSQL_ROOT_PASSWORD\" --silent"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
 
-  backend:
-    build: backend
+  migrate:
+    <<: *app
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+    user: www-data
+    command: sh /app/docker/migrate.sh
+    depends_on:
+      db:
+        condition: service_healthy
+
+  web:
+    <<: *app
     ports:
-      - 21080:80
+      - "127.0.0.1:${WEB_PORT:-8080}:80"
+    restart: unless-stopped
+
+  # HTTPS (sertifikatni Caddy o'zi oladi): domen DNS'da shu serverga qaragan bo'lishi kerak.
+  # Serverdagi .env: DOMAIN=example.uz va COMPOSE_PROFILES=https,workers,cron
+  caddy:
+    image: caddy:2
+    profiles: [https]
+    command: caddy reverse-proxy --from ${DOMAIN:-localhost} --to web:80
+    ports:
+      - "80:80"
+      - "443:443"
+    restart: unless-stopped
     volumes:
-      # Re-use local composer cache via host-volume
-      - ~/.composer-docker/cache:/root/.composer/cache:delegated
-      # Mount source-code for development
-      - ./:/app
+      - caddy-data:/data
+    depends_on:
+      - web
 
-  mysql:
-    image: mysql:5.7
-    environment:
-      - MYSQL_ROOT_PASSWORD=verysecret
-      - MYSQL_DATABASE=yii2advanced
-      - MYSQL_USER=yii2advanced
-      - MYSQL_PASSWORD=secret
+  paynet-queue:
+    <<: *worker
+    command: php yii paynet-queue/listen --verbose
+  gross-queue:
+    <<: *worker
+    command: php yii gross-queue/listen --verbose
+  uzbek-invest-queue:
+    <<: *worker
+    command: php yii uzbek-invest-queue/listen --verbose
+  eai-queue:
+    <<: *worker
+    command: php yii eai-queue/listen --verbose
+  broadcast-queue:
+    <<: *worker
+    command: php yii broadcast-queue/listen --verbose
+  ersp-queue:
+    <<: *worker
+    command: php yii ersp-queue/listen --verbose
 
-  #pgsql:
-  #  image: postgres:9.5
-  #  environment:
-  #    - POSTGRES_DB=yii2advanced
-  #    - POSTGRES_USER=yii2advanced
-  #    - POSTGRES_PASSWORD=secret
+  # Timerlar (to'lov tekshiruvi, health, eslatmalar).
+  scheduler:
+    <<: *worker
+    profiles: [cron]
+    command: sh /app/docker/scheduler.sh
+
+volumes:
+  db-data:
+  backend-runtime:
+  console-runtime:
+  police-files:
+  caddy-data:

@@ -46,6 +46,13 @@ php yii health/check --passiveOnly=1   # test so'rovlarisiz, faqat gross_api_log
 php yii health/status                  # joriy holatni ko'rsatish
 ```
 
+### Docker
+
+`docker compose up -d --build` — `db` + `migrate` + `web` (`127.0.0.1:8080`); workerlar va timerlar alohida
+profillarda (`--profile workers`, `--profile cron`), chunki haqiqiy sug'urta/to'lov tizimlari bilan ishlaydi.
+Sozlamalar `.env.docker`da. Fayllar `docker/` va `docker-compose.yml`da, qo'llanma: `docs/DOCKER.md`.
+Yangi systemd timer qo'shsangiz `docker/scheduler.sh`ga, yangi navbat qo'shsangiz `docker-compose.yml`ga ham qo'shing.
+
 ### Testlar (Codeception + PHPUnit)
 
 ```bash
@@ -65,6 +72,13 @@ Test yuritish uchun alohida bootstrap fayli bor: `yii_test` (`YII_ENV=test`, `co
 `.env` faylida (`.env.example`dan nusxa) `TELEGRAM_BOT_TOKEN` bo'lishi kerak — `common/eleirbag/Telegram`
 komponenti (`telegram` ilova komponenti sifatida ro'yxatdan o'tgan) shu orqali ishlaydi. DB ulanishi
 `common/config/main-local.php` da (MySQL 8.0, DB nomi `smart`).
+
+`TELEGRAM_WEBHOOK_SECRET` — `bot/start` so'rovi Telegramdan kelganini tekshirish uchun
+(`backend/component/bot/WebhookSecret.php`): mos `X-Telegram-Bot-Api-Secret-Token` bo'lmasa 403.
+**Bo'sh bo'lsa tekshiruv o'chiq** (log'ga soatiga bir marta ogohlantirish yoziladi). O'rnatish:
+`php yii webhook/info` (joriy URL) → `php yii webhook/generate-secret` → `.env`ga qo'shish →
+`php yii webhook/set <url>`. Webhook'ni faqat shu buyruq bilan o'rnating: `secret_token`siz `setWebhook`
+chaqirilsa Telegram sarlavhani yubormaydi va bot barcha so'rovlarni rad etadi.
 
 ## Arxitektura
 
