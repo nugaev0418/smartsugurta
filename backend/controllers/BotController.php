@@ -23,6 +23,7 @@ use backend\component\bot\stage\SurveyStageHandler;
 use backend\component\bot\stage\VehicleLookupStageHandler;
 use backend\component\bot\stage\WalletStageHandler;
 use backend\component\bot\WebhookGuard;
+use backend\component\bot\WebhookSecret;
 use backend\component\DeeplinkService;
 use backend\component\MarketingAttributionService;
 use backend\component\ReferralService;
@@ -31,7 +32,6 @@ use common\models\Setting;
 use common\models\Text;
 use Yii;
 use yii\base\ErrorException;
-use yii\helpers\Url;
 use yii\web\Controller;
 
 class BotController extends Controller
@@ -61,6 +61,17 @@ class BotController extends Controller
 
     public function actionStart()
     {
+        // Eng birinchi: tasdiqlanmagan so'rov hech narsaga (DB, Telegram) tegmasligi kerak.
+        $secret = WebhookSecret::configured();
+        if (!WebhookSecret::accepts($secret, Yii::$app->request->headers->get(WebhookSecret::HEADER))) {
+            Yii::warning('Webhook rad etildi: secret_token mos emas, IP ' . Yii::$app->request->userIP, 'webhook');
+            $this->response->statusCode = 403;
+            return 'forbidden';
+        }
+        if ($secret === '' && Yii::$app->cache->add('webhook_secret_missing', 1, 3600)) {
+            Yii::warning(WebhookSecret::ENV . " sozlanmagan: webhook so'rovlari tekshirilmayapti", 'webhook');
+        }
+
         $this->telegram = Yii::$app->telegram;
         $this->messenger = new BotMessenger($this->telegram, self::ADMIN_ID, \backend\component\LogChannel::chatId());
         $this->textService = new BotTextService();
@@ -253,10 +264,5 @@ class BotController extends Controller
     {
         $dt = \DateTime::createFromFormat('d.m.Y', $date, new \DateTimeZone('UTC'));
         return $dt ? $dt->format('Y-m-d\TH:i:s.v\Z') : null;
-    }
-
-    public function setWebhook(){
-        $url = Url::base('https') .'/'. Yii::$app->controller->id .'/'. $this->action->id;
-        return Yii::$app->telegram->setWebhook($url);
     }
 }

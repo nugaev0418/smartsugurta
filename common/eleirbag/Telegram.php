@@ -764,12 +764,15 @@ class Telegram
      * \param $certificate InputFile Upload your public key certificate so that the root certificate in use can be checked
      * \return the JSON telegram's reply.
      */
-    public function setWebhook($url, $certificate = '')
+    public function setWebhook($url, $certificate = '', $secretToken = '')
     {
         if ($certificate == '') {
             $requestBody = ['url' => $url];
         } else {
             $requestBody = ['url' => $url, 'certificate' => "@$certificate"];
+        }
+        if ($secretToken !== '') {
+            $requestBody['secret_token'] = $secretToken;
         }
 
         return $this->endpoint('setWebhook', $requestBody, true);
@@ -1851,13 +1854,18 @@ class Telegram
             }
         }
         curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, false);
+        // Cheklovsiz so'rov webhook'ni (va chat qulfini) osilgan holda ushlab turadi. 60 s — fayl yuklash uchun.
+        curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, 10);
+        curl_setopt($ch, CURLOPT_TIMEOUT, 60);
         $result = curl_exec($ch);
         if ($result === false) {
             $result = json_encode(
                 ['ok' => false, 'curl_error_code' => curl_errno($ch), 'curl_error' => curl_error($ch)]
             );
         }
+        $seconds = curl_getinfo($ch, CURLINFO_TOTAL_TIME);
         curl_close($ch);
+        $this->logFailedOrSlow($url, $result, $seconds);
         if ($this->log_errors) {
             if (class_exists('TelegramErrorLogger')) {
                 $loggerArray = ($this->getData() == null) ? [$content] : [$this->getData(), $content];
@@ -1866,6 +1874,24 @@ class Telegram
         }
 
         return $result;
+    }
+
+    /** Yuborilmagan yoki sekin so'rovni logga yozadi. URL yozilmaydi — unda bot tokeni bor. */
+    private function logFailedOrSlow($url, $result, $seconds)
+    {
+        if (!class_exists('Yii', false)) {
+            return;
+        }
+
+        $reply = json_decode($result, true);
+        $failed = empty($reply['ok']);
+        if (!$failed && $seconds < 5) {
+            return;
+        }
+
+        $method = basename((string) parse_url($url, PHP_URL_PATH));
+        $reason = $failed ? ($reply['description'] ?? $reply['curl_error'] ?? "javob tushunarsiz") : 'sekin';
+        \Yii::warning(sprintf('Telegram %s: %s (%.1f s)', $method, $reason, $seconds), 'telegram');
     }
 }
 
