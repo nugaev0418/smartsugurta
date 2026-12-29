@@ -304,8 +304,9 @@ class UzbekInvestOsago
         if (!is_array($vehicle) || ($vehicle['status'] ?? '') !== 'success'
             || (int)($vehicle['error_code'] ?? -1) !== 0
             || !array_key_exists('owner_type', $vehicle)) {
-            $msg = is_array($vehicle) && !empty($vehicle['message'])
-                ? $vehicle['message']
+            // APEX xatosi (sessiya va h.k.) 'error'da keladi — uni "topilmadi" deb yashirmaymiz.
+            $msg = is_array($vehicle) && !empty($vehicle['message'] ?? $vehicle['error'] ?? null)
+                ? ($vehicle['message'] ?? $vehicle['error'])
                 : 'Transport vosita ma\'lumotlari topilmadi';
             return $this->fail('vehicle', $msg, is_array($vehicle) ? $vehicle : null);
         }

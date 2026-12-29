@@ -723,10 +723,15 @@ class UzbekInvestClient
             $step4 = $this->makeRequest($this->toAbsolute($step4['location']), [], null, $redirectUrl);
         }
 
-        $username = $this->parseUsername($step4['body']);
-
         // Session ID ni saqlaymiz
         file_put_contents($this->sessionFile, $form['p_instance']);
+
+        // Sayt noto'g'ri parolda ham redirectURL qaytaradi (login sahifasiga) — sessiya haqiqatan
+        // ochilganini tekshirmasak, keyingi har bir so'rov "Сессия муддати тугади" bilan yiqiladi.
+        if ($this->checkExistingSession() === null) {
+            @unlink($this->sessionFile);
+            throw new RuntimeException("Uzbekinvest login qabul qilinmadi — login/parolni tekshiring (params['uzbekinvest'])");
+        }
 
         return $form['p_instance'];
     }
