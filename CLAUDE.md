@@ -170,6 +170,8 @@ Root darajadagi `web-app/` papka — bu Mini App'ning Claude Design orqali chizi
   - Token va imzo sarlavhalari sessiya bilan olingan `/osago/index.php?ln=2` HTML'idan ajratiladi
     (`window.provider_host`, `window.api_token`, `window.api_sign_headers`, `submit_url`, `submit_headers`) —
     `GrossOsagoClient::getApiConfig()`, 120 s keshlanadi, 401/403 bo'lsa yangilanadi. Imzo vaqtga bog'liq.
+  - Akkauntga bog'liq `user_id` va `sender_pinfl` ham shu sahifadan o'qiladi (`parseAccount()`), shuning uchun
+    login o'zgarsa kodga tegilmaydi; `params['gross']['userId'|'senderPinfl']` faqat zaxira.
   - Shartnoma — `POST https://api.gross.uz/api/osgo/contract/create` (imzo sarlavhalari bilan, `Authorization`siz).
   - Telefon: `phoneNumberChecker`ga `"+998 97 910 05 53"`, shartnomadagi `applicant.phone`ga `" 97 910 05 53"`
     (`GrossOsagoClient::formatPhoneLikeSite()`).

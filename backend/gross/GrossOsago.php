@@ -12,6 +12,7 @@ class GrossOsago
     private string $login;
     private string $password;
     private string $senderPinfl;
+    private string $userId;
     private int    $markaId;
     private string $openaiApiKey;
     private string $responseDir;
@@ -34,6 +35,7 @@ class GrossOsago
         $this->login        = $config['login'];
         $this->password     = $config['password'];
         $this->senderPinfl  = $config['sender_pinfl'];
+        $this->userId       = (string) ($config['user_id'] ?? '');
         $this->markaId      = (int) ($config['marka_id'] ?? 13);
         $this->openaiApiKey = $config['openai_key'];
         $this->responseDir  = $config['response_dir'] ?? __DIR__ . '/responses';
@@ -57,7 +59,9 @@ class GrossOsago
         return new self([
             'login'        => $grossCfg['login'],
             'password'     => $grossCfg['password'],
-            'sender_pinfl' => $grossCfg['senderPinfl'],
+            // senderPinfl / userId — zaxira qiymatlar: asosiylari sayt sahifasidan olinadi (senderPinfl(), userId()).
+            'sender_pinfl' => $grossCfg['senderPinfl'] ?? '',
+            'user_id'      => $grossCfg['userId'] ?? '',
             'marka_id'     => $grossCfg['markaId'] ?? 13,
             'openai_key'   => Yii::$app->params['openai']['apiKey'],
             'response_dir' => isset($grossCfg['responseDir'])
@@ -202,6 +206,26 @@ class GrossOsago
             'payment_url' => $this->http->extractPaymentLink($paymentHtml),
             'session_dir' => $sessionDir,
         ];
+    }
+
+    // ================================================================
+    // PRIVATE — ACCOUNT
+    // ================================================================
+
+    private function senderPinfl(): string
+    {
+        return $this->http->getApiConfig()['sender_pinfl'] ?? $this->senderPinfl;
+    }
+
+    /** Shartnomadagi `user_id` — Gross akkaunti raqami. Noto'g'ri qiymat yuborgandan ko'ra to'xtagan ma'qul. */
+    private function userId(): string
+    {
+        $userId = $this->http->getApiConfig()['user_id'] ?? $this->userId;
+        if ($userId === '') {
+            throw new RuntimeException("Gross user_id topilmadi (sahifada ham, params['gross']['userId']da ham yo'q)");
+        }
+
+        return $userId;
     }
 
     // ================================================================
@@ -477,7 +501,7 @@ class GrossOsago
         $num    = $m[2] ?? '';
 
         $ownerResp = $this->call('owner', fn() => $this->http->getOwner(
-            $passport, $pinfl, $this->senderPinfl, (string) round(microtime(true) * 1000)
+            $passport, $pinfl, $this->senderPinfl(), (string) round(microtime(true) * 1000)
         ), $sessionDir, self::API_TRIES, $this->cacheKey('gross_owner', $passport, $pinfl));
         if (!$ownerResp) throw new RuntimeException("Owner ma'lumoti olinmadi");
 
@@ -507,6 +531,7 @@ class GrossOsago
                 "passport_given_date"  => $doc['datebegin']       ?? null,
                 "region_id"            => $data['regionId']       ?? 10,
                 "district_id"          => $data['districtId']     ?? 1011,
+                "has_address"          => (bool) ($data['hasAddress'] ?? false),
                 "address"              => $data['address']        ?? null,
                 "is_data_loaded"       => true,
                 "is_loaded_from_server" => true,
@@ -530,7 +555,7 @@ class GrossOsago
             $doc = strtoupper($input['document']);
 
             $passportResp = $this->call("passport-{$n}", fn() => $this->http->getPassportByBirthDate(
-                $doc, $input['birth_date'], $this->senderPinfl, (string) round(microtime(true) * 1000)
+                $doc, $input['birth_date'], $this->senderPinfl(), (string) round(microtime(true) * 1000)
             ), $sessionDir, self::API_TRIES, $this->cacheKey('gross_passport', $doc, $input['birth_date']));
             if (!$passportResp) throw new RuntimeException("#{$n} haydovchi passport olinmadi");
 
@@ -540,7 +565,7 @@ class GrossOsago
             $summaryResp = $this->call(
                 "driver-summary-{$n}",
                 fn() => $this->http->getDriverSummary(
-                    $doc, $pinfl, $this->senderPinfl, (string) round(microtime(true) * 1000)
+                    $doc, $pinfl, $this->senderPinfl(), (string) round(microtime(true) * 1000)
                 ),
                 $sessionDir,
                 self::API_TRIES,
@@ -632,7 +657,7 @@ class GrossOsago
 
         return [
             "kbm"                => $kbm,
-            "user_id"            => "9401",
+            "user_id"            => $this->userId(),
             "policy_type"        => $policyData['policy_type'],
             "applicant_is_owner" => true,
             "vehicle" => [

@@ -426,7 +426,7 @@ class GrossOsagoClient
      *   submit_url / submit_headers: {...}                     // shartnoma (contract/create)
      * Imzo serverda hisoblanadi (tanaga bog'liq emas, vaqtga bog'liq) — sahifani sessiya bilan olib, ajratib olamiz.
      *
-     * @return array{host: string, token: ?string, sign_headers: string[], submit_url: string, submit_headers: string[]}
+     * @return array{host: string, token: ?string, sign_headers: string[], submit_url: string, submit_headers: string[], user_id: ?string, sender_pinfl: ?string}
      */
     public function getApiConfig(bool $fresh = false): array
     {
@@ -486,10 +486,26 @@ class GrossOsagoClient
             'sign_headers'   => array_values($signHeaders ?: $submitHeaders),
             'submit_url'     => $url,
             'submit_headers' => array_values(array_merge($signHeaders, $submitHeaders)),
-        ];
+        ] + self::parseAccount($html);
         $this->apiConfigAt = time();
 
         return $this->apiConfig;
+    }
+
+    /**
+     * Akkauntga bog'liq qiymatlar — sayt ularni /osago/index.php ichiga yozadi va so'rovlarda yuboradi
+     * (`user_id: \`123\`,`, `sender_pinfl: \`...\``). Login o'zgarsa ular ham o'zgaradi.
+     *
+     * @return array{user_id: ?string, sender_pinfl: ?string}
+     */
+    public static function parseAccount(string $html): array
+    {
+        $find = static fn(string $name, string $digits) => preg_match('/^\s*' . $name . '\s*:\s*[`"\']?(' . $digits . ')\b/m', $html, $m) ? $m[1] : null;
+
+        return [
+            'user_id'      => $find('user_id', '\d+'),
+            'sender_pinfl' => $find('sender_pinfl', '\d{14}'),
+        ];
     }
 
     /** `"Nom": "qiymat", ...` JS-obyekt ichini ['nom' => 'Nom: qiymat'] ko'rinishiga keltiradi. */
